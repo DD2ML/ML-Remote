@@ -401,3 +401,4 @@ details summary { cursor: pointer; margin: 4px 0; }
 /* RADE V2 */
 .radebar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line, var(--bg3)); font-size: 14px; }
 .radebar.hidden { display: none; } .radebar .chip.good { color: var(--ok); } .radebar .chip.tx { color: var(--tx, #ff6b5e); } .rdhint { color: var(--warn, #e6b34a); font-weight: 600; } #rdCall { color: var(--acc); font-size: 16px; }
+.rdrep { display: inline-flex; align-items: center; gap: 6px; } #rdRepS:empty { display: none; } #rdRepS.good { color: var(--ok); } #rdRepS.bad { color: var(--warn); }

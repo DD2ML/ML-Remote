@@ -2,7 +2,8 @@
 // Digitale Sprache RADE V2 (FreeDV) an einem Radio. Modem und Sprachcodec laufen im Hilfsprogramm mlr-rade (native/rade), das nur
 // läuft, solange RADE eingeschaltet ist. Gesendet wird immer im oberen Seitenband: USB, beim Flex DIGU (dort ohne Mikrofonklang und Prozessor).
 const fs = require('fs'), path = require('path'), { spawn } = require('child_process');
-const cfgMod = require('./config');
+const cfgMod = require('./config'), auth = require('./auth');
+const { FreedvReporter } = require('./freedvrep');
 const { Limiter } = require('../public/level');
 const RATE = 12000, BLK = 480, WIDTH = 2700, DONE = 'RADE fertig';
 const JITTER = 0.1;          // s: Mikrofonton sammeln, bevor der Durchgang beginnt
@@ -24,11 +25,12 @@ class Rade {
   constructor(rig) {
     this.rig = rig; this.on_ = false; this.ctl = null; this.job = null; this.rx = new Fifo(); this.clearRx(); this.skip = 0;
     const all = cfgMod.readJson('rade.json', {}); this.quiet = !!(Object.hasOwn(all, rig.id) && all[rig.id].quiet);
+    this.rep = new FreedvReporter(() => this.push(), (t) => rig.log(t)); this.repOn = false;
   }
   mode() { return this.rig.dev.type === 'flex' ? 'DIGU' : 'USB'; }
   clearRx() { this.rx.clear(); this.play = false; this.g = 0; this.st = { sync: 0, snr: 0, foff: 0, mis: 0 }; }
   status() {
-    return { t: 'rade', on: this.on_, mode: this.mode(), quiet: this.quiet, sending: !!this.job, user: this.ctl ? this.ctl.user.name : '', call: this.call || '', ...this.st };
+    return { t: 'rade', on: this.on_, mode: this.mode(), quiet: this.quiet, sending: !!this.job, user: this.ctl ? this.ctl.user.name : '', call: this.call || '', rep: { on: this.repOn, state: this.rep.state, why: this.rep.why }, ...this.st };
   }
   push() { this.sentAt = Date.now(); this.rig.broadcast(this.status()); }
 
@@ -61,6 +63,16 @@ class Rade {
     }
   }
 
+  // ---------- FreeDV Reporter ----------
+  // Gemeldet wird, wer das Radio bedient, mit dem Rufzeichen, das auch gesendet wird – nur wenn dieser Benutzer den Schalter eingeschaltet hat
+  repUser() { const n = this.rig.controller; return n || (this.ctl && this.rig.clients().some(c => c.user.name === this.ctl.user.name) ? this.ctl.user.name : ''); }
+  repSync() {
+    const rig = this.rig, n = this.on_ ? this.repUser() : '', t = Date.now();
+    if (n !== this.repName || t - (this.repAt || 0) > 2000) { this.repAt = t; this.repName = n; const all = cfgMod.readJson('freedvreporter.json', {}), on = !!n && Object.hasOwn(all, n) && all[n] === true, u = on ? auth.getUser(n) : null; this.repId = u ? [u.call || rig.cfg.station.callsign, u.locator || rig.cfg.station.locator].map(x => String(x || '').toUpperCase().trim()) : null; if (on !== this.repOn) { this.repOn = on; this.push(); } }
+    if (!this.repId) { if (this.rep.id) this.rep.stop(); return; }
+    this.rep.start(...this.repId); const r = rig.radio, a = r && r.state.connected ? r.active() : null; this.rep.update(a ? a.freq : 0, !!this.job);
+  }
+
   // ---------- Ein/Aus ----------
   applyMode() {
     const r = this.rig.radio, m = this.mode(); if (!(r.state.modes || []).includes(m)) throw new Error(`${m} gibt es bei diesem Radio nicht`);
@@ -74,12 +86,12 @@ class Rade {
     if (r.ftxStart) this.useDax = await r.ftxStart().catch(() => false);
     if (!this.on_ || rig.radio !== r) return;
     this.attach(); clearInterval(this.iv); this.iv = setInterval(() => this.watch(), 200);
-    rig.log(`RADE V2 gestartet von ${c.user.name} (${this.mode()}${this.useDax ? ', DAX-Audio' : ''})`); this.push(); rig.pushRadios();
+    rig.log(`RADE V2 gestartet von ${c.user.name} (${this.mode()}${this.useDax ? ', DAX-Audio' : ''})`); this.repSync(); this.push(); rig.pushRadios();
   }
   stop(reason) {
     if (!this.on_) return; const rig = this.rig, r = rig.radio;
     if (this.job) rig.unkey(reason || 'RADE aus');
-    this.on_ = false; clearInterval(this.iv); this.detach(); this.close(); this.clearRx(); this.call = '';
+    this.on_ = false; clearInterval(this.iv); this.detach(); this.close(); this.clearRx(); this.call = ''; this.repSync();
     try { if (r && r.ftxStop) r.ftxStop(); } catch {}
     rig.log('RADE beendet' + (reason ? ` (${reason})` : '')); this.push(); rig.pushRadios();
   }
@@ -90,6 +102,7 @@ class Rade {
   // Nach einem Bandwechsel wieder USB einstellen (auch auf 160, 80 und 40 m); wird die Betriebsart am Radio geändert, endet RADE
   watch() {
     const rig = this.rig, r = rig.radio, a = r && r.state.connected ? r.active() : null; if (rig.clients().length) this.alone = 0; else if (!this.alone) this.alone = Date.now(); else if (Date.now() - this.alone > 60000) return this.stop('niemand hört zu');
+    this.repSync();
     if (!a || rig.tx) return;
     const b = rig.bandOf(a.freq); if (b !== this.band) { this.band = b; this.bandAt = Date.now(); }
     if (a.mode === this.mode() || Date.now() < this.grace) return;
@@ -121,7 +134,7 @@ class Rade {
   begin(c) {
     const j = this.job = { user: c.user.name, q: new Fifo(), t0: 0, fed: 0, sent: 0, out: 0, tail: (Number.isFinite(this.rig.dev.rttyTail) ? Math.max(0, Math.min(1000, this.rig.dev.rttyTail)) : TAIL) / 1000, lim: this.lim || (this.lim = new Limiter(1)), at: now() };
     j.lim.reset(); this.rig.tx.rade = j; this.tell(this.p, 'B', Buffer.from(String(c.user.call || this.rig.cfg.station.callsign || '').toUpperCase().replace(/[^A-Z0-9/]/g, '').slice(0, 32)));
-    j.iv = setInterval(() => this.tick(j), 10); this.push();
+    j.iv = setInterval(() => this.tick(j), 10); this.repSync(); this.push();
   }
   mic(f) { const j = this.job; if (!j || j.ending) return; if (!j.t0) j.t0 = now() + JITTER; j.q.push(f); if (j.q.n > RATE * 0.4) j.q.drop(j.q.n - Math.round(RATE * JITTER)); }
   // Mikrofonton nach der Uhr in Blöcken zu 40 ms ans Modem geben. Fehlt Ton, wird Stille ergänzt: Das Sendesignal darf keine Lücke haben.
@@ -139,13 +152,14 @@ class Rade {
   // PTT losgelassen: Rest und Schlussblock noch senden, dann erst auf Empfang
   finish() { const j = this.job; if (!j || j.ending) return; j.ending = now(); while (j.q.n) this.tell(this.p, 'T', s16(j.q.take(Math.min(BLK, j.q.n)))); this.tell(this.p, 'E'); }
   // vom Radio-Modul nach jedem Sendeende gerufen
-  ended(j) { clearInterval(j.iv); if (this.job !== j) return; this.job = null; if (!j.endAt) { this.skip++; if (!j.ending) this.tell(this.p, 'E'); } this.wasTx = true; this.push(); }
+  ended(j) { clearInterval(j.iv); if (this.job !== j) return; this.job = null; if (!j.endAt) { this.skip++; if (!j.ending) this.tell(this.p, 'E'); } this.wasTx = true; this.repSync(); this.push(); }
   async command(c, m) {
     this.rig.requireControl(c);
     switch (m.action) {
       case 'start': return this.start(c);
       case 'stop': return this.stop('');
       case 'set': if (m.quiet !== undefined) { this.quiet = !!m.quiet; try { const all = cfgMod.readJson('rade.json', {}); all[this.rig.id] = { quiet: this.quiet }; cfgMod.writeJson('rade.json', all); } catch (e) { this.rig.log('RADE speichern: ' + e.message); } this.push(); }
+        if (m.reporter !== undefined) { const all = cfgMod.readJson('freedvreporter.json', {}); all[c.user.name] = !!m.reporter; cfgMod.writeJson('freedvreporter.json', all); this.rep.stop(); this.repAt = 0; this.repSync(); this.push(); }
     }
   }
 }

@@ -19,7 +19,7 @@ async function connect() {
   clearTimeout(retryT); if (!want || port) return;
   if (!self.navigator.serial) return set('unsupported');
   const my = ++gen; let p;
-  try { p = (await navigator.serial.getPorts())[0]; } catch { p = null; }
+  try { p = (await navigator.serial.getPorts()).find(x => { const i = x.getInfo ? x.getInfo() : {}; return !(i.usbVendorId === 0x2192 && i.usbProductId === 0x0010); }); } catch { p = null; }
   if (my !== gen) return;
   if (!p) { set('noport'); retryT = setTimeout(connect, 2000); return; }
   try { await p.open({ baudRate: 9600 }); await p.setSignals({ requestToSend: true }); }

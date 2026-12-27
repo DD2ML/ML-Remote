@@ -15,7 +15,7 @@ const { listDevices } = require('./radios/soundcard');
 const { nativeRequire } = require('./native');
 
 const voice = require('./voice');
-const VERSION = '1.9.46';
+const VERSION = '1.9.48'; process.env.MLR_VERSION = VERSION;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
 
@@ -227,10 +227,10 @@ async function api(req, res, url) {
     if (m === 'GET') return json(res, 200, { knobs: Object.hasOwn(all, user.name) ? all[user.name] : null });
     if (m === 'PUT') {
       const b = await readJsonBody(req), ACT = /^(none|ptt|step|split|ab|mode|bandup|banddn|vol|m([1-9]|1[0-2]))$/, out = {};
-      for (const [d, flags, keys] of [['rc28', ['on', 'rev'], ['tx', 'f1', 'f1l', 'f2', 'f2l']], ['ctr2', ['on', 'rev', 'ext'], ['push', 'jack', 'b1', 'b1l', 'b2', 'b2l', 'b3', 'b3l', 'b4', 'b4l', 'b5', 'b5l', 'b6', 'b6l']]]) {
-        const s = (b && b[d]) || {}; out[d] = {};
+      for (const [d, flags, keys] of [['rc28', ['on', 'rev'], ['tx', 'f1', 'f1l', 'f2', 'f2l']], ['ctr2', ['on', 'rev', 'ext'], ['push', 'jack', 'b1', 'b1l', 'b2', 'b2l', 'b3', 'b3l', 'b4', 'b4l', 'b5', 'b5l', 'b6', 'b6l']], ['fc', ['on', 'rev', 'accel'], ['x1s', 'x1c', 'x1l', 'x2s', 'x2c', 'x2l', 'x3s', 'x3c', 'x3l']]]) {
+        const s = (b && b[d]) || {}; if (!b || !b[d]) { if (Object.hasOwn(all, user.name) && all[user.name][d]) out[d] = all[user.name][d]; continue; } out[d] = {};
         for (const k of flags) out[d][k] = !!s[k];
-        for (const k of keys) if (ACT.test(String(s[k]))) out[d][k] = String(s[k]);
+        for (const k of keys) if (ACT.test(String(s[k])) || (d === 'fc' && /^(target[AB]?|targetRit|atob|rit|ritclr|filter|nb|nr|rxant)$/.test(String(s[k])))) out[d][k] = String(s[k]);
       }
       all[user.name] = out; cfgMod.writeJson('knobs.json', all);
       return json(res, 200, { ok: true });
@@ -325,8 +325,7 @@ async function api(req, res, url) {
         sdrInvert: ini.PanInvert !== undefined ? b('PanInvert') : undefined, sdrSpan: n('PanSpan'), sdrRef: n('PanRef'), sdrRange: n('PanRange'),
         pgxlEnabled: ini.PgEnabled !== undefined ? b('PgEnabled') : undefined, pgxlHost: sv('PgHost'), pgxlCode: sv('PgAuth'),
         fxEnabled: ini.FxEnabled !== undefined ? b('FxEnabled') : undefined, fxName: sv('FxName'), fxSerial: sv('FxSerial'), fxModel: sv('FxModel'), fxVersion: sv('FxVersion'), fxIp: sv('FxIp'),
-        rlEnabled: ini.RlEnabled !== undefined ? b('RlEnabled') : undefined, rlIp: sv('RlIp'), rlCommunity: sv('RlCommunity'), rlOid: sv('RlOid'), rlMap: sv('RlMap'), rlUnassignedOff: ini.RlUnassignedOff !== undefined ? b('RlUnassignedOff') : undefined, rlWatchdog: n('RlWatchdog'), rlOffOnExit: ini.RlOffOnExit !== undefined ? b('RlOffOnExit') : undefined,
-        fcEnabled: ini.FcEnabled !== undefined ? b('FcEnabled') : undefined, fcPort: sv('FcPort'), fcAccel: ini.FcAccel !== undefined ? b('FcAccel') : undefined, fcReverse: ini.FcReverse !== undefined ? b('FcReverse') : undefined, fcMap: sv('FcMap'), fcStep: n('Step')
+        rlEnabled: ini.RlEnabled !== undefined ? b('RlEnabled') : undefined, rlIp: sv('RlIp'), rlCommunity: sv('RlCommunity'), rlOid: sv('RlOid'), rlMap: sv('RlMap'), rlUnassignedOff: ini.RlUnassignedOff !== undefined ? b('RlUnassignedOff') : undefined, rlWatchdog: n('RlWatchdog'), rlOffOnExit: ini.RlOffOnExit !== undefined ? b('RlOffOnExit') : undefined
       };
       for (const k of Object.keys(v)) if (v[k] === undefined || (typeof v[k] === 'number' && isNaN(v[k]))) delete v[k];
       return json(res, 200, { file, profiles, values: v });

@@ -80,7 +80,7 @@ Alle Zusatzfunktionen laufen, solange das Radio verbunden ist – also solange e
 - **Flex-Emulation für die PGXL**: Name, Seriennummer, Modell, Version, eigene IP – am besten die Werte aus ML-Control übernehmen, dann muss die PGXL nicht neu zugeordnet werden. Windows-Firewall: TCP und UDP 4992 erlauben.
 - **PGXL Operate/Standby** geht jetzt an jedem Radio direkt über die PGXL (nicht während des Sendens).
 - **Denkovi-Relaiskarte (SNMP)**: Relais je Band, nie während des Sendens umschalten, Watchdog ohne CAT, beim Trennen alle aus.
-- **FlexControl** (COMx oder tcp:host:port) mit Beschleunigung, Drehrichtung, Schritt und Belegung der AUX-Tasten.
+- **FlexControl**: ab 1.9.48 unter „Mein Profil“ › „Bedienknopf“, siehe unten.
 
 Die Zustände stehen als kleine Felder neben der Frequenz (Antennen, Flex-Emu, Relais, FC).
 
@@ -445,6 +445,20 @@ Das Gateway fragt alle 5 Minuten selbst einen NTP-Server ab (Einstellungen → S
   - **Log:** Eintrag als FREEDV, in ADIF und Wavelog als MODE DIGITALVOICE, SUBMODE FREEDV.
   - Nicht möglich in RADE: Split, Sprachspeicher, Mikrofon am Maestro, Ton aus ML-Remote Link. PTT über Link geht, der Ton kommt dann vom Mikrofon im Browser. FT8/FT4, RTTY und eine Bedienung durch Maestro beenden RADE.
   - Verwendet: rade_c und radae (David Rowe u. a., BSD), Rufzeichenübertragung aus freedv-backend (BSD), Opus 1.6.1 (BSD). Lizenztexte unter `app\native\rade`.
+
+## Neu in 1.9.47
+- **FreeDV Reporter:** Schalter in der RADE-Zeile, ab Werk aus. Eingeschaltet ist deine Station auf https://qso.freedv.org und in FreeDV öffentlich sichtbar, mit Rufzeichen, Locator, Frequenz, Programmversion, Betriebssystem und ob gerade gesendet wird. Das gilt nur, solange RADE läuft.
+  - Der Schalter gilt je Benutzer. Gemeldet wird, wer das Radio bedient, mit Rufzeichen und Locator aus dem aktiven Profil, sonst aus der Stationseinstellung.
+  - Daneben steht der Stand: verbindet, sichtbar, abgelehnt oder keine Verbindung. Der Stations-PC braucht Internet (Port 443).
+- **Datensicherung:** enthält jetzt auch die Einstellungen von RADE und FreeDV Reporter.
+
+## Neu in 1.9.48
+- **FlexControl** ist jetzt je Benutzer einstellbar und geht mit allen Radios (Flex, K3S, FT-2000, IC-7300, FT-710): „Mein Profil“ › „Bedienknopf“ › „FlexControl verwenden“, dann einmal „Gerät auswählen“. Ab Werk aus.
+  - Das FlexControl steckt per USB an dem PC, an dem ML-Remote im Browser läuft. Es geht nur in Chrome oder Edge am PC/Mac über https. Der COM-Port darf nicht von einem anderen Programm belegt sein (SmartSDR, SerialLoom).
+  - Der Knopf wirkt auf das gewählte Radio, solange du die Kontrolle hast. Ziel VFO A, VFO B oder RIT, Beschleunigung, Drehrichtung und AUX 1–3 (kurz, doppelt, lang) wie bisher.
+  - Die Schrittweite ist die aus dem Feld „Schritt“, bei RIT höchstens 100 Hz. Ziel und Schritt stehen über dem Spektrum im Feld „FC“. Beim Flex gibt es VFO B nur bei eingeschaltetem Split.
+  - Die alte Einstellung im Gerätedialog (COMx oder tcp:host:port) entfällt und wird nicht übernommen.
+- Bedienknöpfe (auch RC-28 und CTR2-MIDI): Band-, Split- und Mode-Tasten sind am FT-2000 jetzt vom ersten Moment des Sendens an gesperrt.
 
 ## Lizenz
 ML-Remote steht unter der GNU General Public License, Version 3. Quelltext: https://github.com/DD2ML/ML-Remote. Lizenztext und Hinweise zu verwendeten Komponenten liegen im Ordner `app` (`LICENSE`, `THIRD-PARTY-NOTICES.md`).

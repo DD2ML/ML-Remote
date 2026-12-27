@@ -626,6 +626,16 @@ class Rig {
       }
       case 'split': return this.quickSplit(!!m.on).catch((e) => this.send(c, { t: 'notice', level: 'error', text: e.message }));
       case 'swapAB': if (this.tx || r.state.tx) throw new Error('Nicht während des Sendens'); return r.swapAB && r.swapAB();
+      // FlexControl: A → B, RIT-Ablage, RX ANT
+      case 'copyAB': {
+        if (this.tx || r.state.tx) throw new Error('Nicht während des Sendens'); if (r.copyAB) return r.copyAB();
+        const x = r.active(); if (!x || r.state.splitIdx == null || !r.tuneB) throw new Error('Kein zweiter Slice – zuerst Split einschalten'); r.tuneB(x.freq); return r.setModeB && r.setModeB(x.mode);
+      }
+      case 'ritHz': {
+        const hz = Math.max(-9999, Math.min(9999, Math.round(+m.hz) || 0)); if (!r.setRitOffset) return r.setOption('ritFreq', hz, s);
+        if (r.state.xitOn && (this.tx || r.state.tx)) throw new Error('Nicht während des Sendens'); return r.setRitOffset(hz);
+      }
+      case 'rxAnt': if (this.tx || r.state.tx) throw new Error('Nicht während des Sendens'); if (this.antCfg().enabled) throw new Error('Die Antennenanschlüsse sind vom Admin fest eingestellt'); if (!r.applyAnt || r.state.rxAnt === undefined) throw new Error('Dieses Radio hat keinen RX-ANT-Umschalter'); return r.applyAnt(r.state.ant || 'ANT1', m.on ? 'RXANT' : 'TX');
       case 'mode': this.rade.stop(''); if (r.state.split && s === undefined && r.setModeB && (r.state.modes || []).includes(String(m.mode))) { r.setMode(String(m.mode)); return r.setModeB(String(m.mode)); } return r.setMode(String(m.mode), s);
       case 'filter': return r.setFilterWidth ? r.setFilterWidth(+m.width, s) : null;
       case 'digmode': this.rade.stop(''); return this.applyDigMode();
@@ -738,7 +748,7 @@ class Rig {
   }
   pushAnt() { const v = JSON.stringify(this.antView()); if (v === this.antLast) return; this.antLast = v; this.broadcast({ t: 'antlock', lock: this.antView() }); }
 
-  // ---------- Zusatzfunktionen aus ML-Control: Flex-Emulation (PGXL), Denkovi, FlexControl ----------
+  // ---------- Zusatzfunktionen aus ML-Control: Flex-Emulation (PGXL), Denkovi ----------
   // ---------- Flex-Emulation: Anbindung an Radio, Senden und Sperre (Bedien-Client wie Maestro) ----------
   emuIo() {
     const r = () => this.radio;
@@ -865,73 +875,14 @@ class Rig {
         this.relay.tick(this.radioSrc().freqA, !!rr.state.tx || !!this.tx, !!rr.state.connected && silent < 2, silent);
       }, 100);
     }
-    if (d.fcEnabled && d.fcPort) {
-      const FlexControl = require('./flexcontrol');
-      this.fc = new FlexControl(d.fcPort); this.fcMap = FlexControl.parseMap(d.fcMap); this.fcSteps = 0;
-      this.fcStep = [10, 100, 1000].includes(+d.fcStep) ? +d.fcStep : 10; this.fcTarget = 0;
-      this.fc.on('status', (st) => { this.extra = { ...(this.extra || {}), fc: { ...st, step: this.fcStep, target: this.fcTarget } }; this.pushExtra(); });
-      this.fc.on('token', (t) => {
-        const st = FlexControl.turnSteps(t, d.fcAccel !== false);
-        if (st) { this.fcSteps += d.fcReverse ? -st : st; return; }
-        if (this.fcMap[t]) this.fcAction(this.fcMap[t]);
-      });
-      this.fcT = setInterval(() => this.fcTune(), 40);
-      this.fc.start();
-    }
   }
   stopExtras() {
     clearInterval(this.antT); clearTimeout(this.antDeb);
     if (this.emu) { this.emu.stop(); this.emu = null; }
     if (this.relay) { clearInterval(this.relayT); const rl = this.relay; this.relay = null; if (this.dev.rlOffOnExit !== false) rl.allOff().then(() => this.log('Denkovi: alle Relais aus')); }
-    if (this.fc) { clearInterval(this.fcT); this.fc.stop(); this.fc = null; }
     this.extra = null; this.pushExtra();
   }
   pushExtra() { clearTimeout(this.exT); this.exT = setTimeout(() => this.broadcast({ t: 'extras', extras: this.extra || null }), 100); }
-  // FlexControl: Schritte sammeln und alle 40 ms abstimmen (wie ML-Control)
-  fcTune() {
-    const n = this.fcSteps; if (!n) return; this.fcSteps = 0;
-    const r = this.radio; if (!r || !r.state.connected) return;
-    const st = this.radioSrc(), now = Date.now();
-    if (this.fcTarget === 2) { if (r.setRitOffset) { const base = now - (this.fcRitT || 0) < 800 ? this.fcRit : (r.state.ritOffset || 0); this.fcRit = base + n * Math.min(this.fcStep, 100); this.fcRitT = now; r.setRitOffset(this.fcRit); } return; }
-    const isB = this.fcTarget === 1 && r.tuneB;
-    const cur = isB ? st.freqB : st.freqA; if (!cur) return;
-    const key = isB ? 'B' : 'A';
-    const base = this.fcLast && this.fcLast.key === key && now - this.fcLast.t < 800 ? this.fcLast.f : cur;
-    let f = Math.round((base + n * this.fcStep) / this.fcStep) * this.fcStep;
-    if (this.tx && !this.inTxBand(f)) return;   // nie beim Senden aus dem Band drehen
-    this.fcLast = { key, f, t: now };
-    if (isB) r.tuneB(f); else r.tune(f);
-  }
-  fcAction(act) {
-    const r = this.radio, st = r ? r.state : {};
-    const upd = () => { this.extra = { ...(this.extra || {}), fc: { ...((this.extra || {}).fc || {}), step: this.fcStep, target: this.fcTarget } }; this.pushExtra(); };
-    switch (act) {
-      case 'step': this.fcStep = this.fcStep === 10 ? 100 : this.fcStep === 100 ? 1000 : 10; return upd();
-      case 'target': this.fcTarget = (this.fcTarget + 1) % 3; return upd();
-      case 'targetA': this.fcTarget = 0; return upd();
-      case 'targetB': this.fcTarget = 1; return upd();
-      case 'targetRit': this.fcTarget = 2; return upd();
-    }
-    if (!r || !st.connected || this.tx) return;
-    const a = (st.slices || [])[0] || {};
-    switch (act) {
-      case 'ab': return r.swapAB && r.swapAB();
-      case 'atob': return r.copyAB && r.copyAB();
-      case 'split': return r.setSplit && r.setSplit(!st.split);
-      case 'rit': return r.setOption('rit', !a.rit);
-      case 'ritclr': return r.setOption('ritClear', true);
-      case 'bandup': case 'banddn': {
-        if (!r.setBand) return; const BANDS = [1.8e6, 3.5e6, 5.3e6, 7e6, 10.1e6, 14e6, 18.068e6, 21e6, 24.89e6, 28e6, 50e6];
-        let i = BANDS.findIndex((b, k) => a.freq >= b && (k === BANDS.length - 1 || a.freq < BANDS[k + 1])); if (i < 0) i = 0;
-        return r.setBand(act === 'bandup' ? (i + 1) % 11 : (i + 10) % 11);
-      }
-      case 'mode': { const cyc = ['LSB', 'USB', 'CW', 'DATA', 'AM', 'FM'].filter(m => (st.modes || []).includes(m)); if (!cyc.length) return; const i = cyc.indexOf(a.mode); return r.setMode(cyc[(i + 1) % cyc.length]); }
-      case 'filter': { if (!r.setFilterWidth) return; const cyc = [250, 400, 2400], bw = Math.abs((a.filterHi || 0) - (a.filterLo || 0)); const i = cyc.findIndex(x => Math.abs(x - bw) <= 10); return r.setFilterWidth(cyc[(i + 1) % cyc.length]); }
-      case 'nb': return r.setOption('nb', !a.nb);
-      case 'nr': return r.setOption('nr', !a.nr);
-      case 'rxant': if (this.antCfg().enabled) return; return r.applyAnt && r.applyAnt(st.ant || 'ANT1', st.rxAnt ? 'TX' : 'RXANT');
-    }
-  }
 
   // K3S, FT-2000, IC-7300, FT-710: ausgeschaltet = COM-Port offen, aber seit 5 s keine Antwort auf CAT. Beim IC-7300 und FT-710 (USB) verschwindet mit dem
   // Radio auch der COM-Port. Ohne Verbindung (nicht gewählt) ist der Zustand nicht bekannt.

@@ -122,6 +122,7 @@ function deleteUser(name) {
   if (!u) throw new Error('Benutzer nicht gefunden');
   if (u.role === 'admin' && users.filter(x => x.role === 'admin').length === 1) throw new Error('Letzter Admin kann nicht gelöscht werden');
   saveUsers(users.filter(x => x.name !== name));
+  try { const f = cfgMod.readJson('freedvreporter.json', {}); if (Object.hasOwn(f, name)) { delete f[name]; cfgMod.writeJson('freedvreporter.json', f); } } catch {}   // gleicher Name später: wieder aus
   for (const [t, s] of sessions) if (s.user === name) sessions.delete(t);
 }
 

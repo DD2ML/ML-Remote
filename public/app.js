@@ -130,7 +130,7 @@ function onMsg(m) {
     case 'spots': S.spots = m.spots || []; renderSpots(); S.newFrame = true; break;
     case 'radio':
       if (m.full) S.radio = m.full; else Object.assign(S.radio, m.patch);
-      if (m.full || 'slices' in m.patch) Knob.onSlices(!!m.full); Knob.leds();
+      if (m.full || 'slices' in m.patch) Knob.onSlices(!!m.full); if (m.full || 'slices' in m.patch || 'freqB' in m.patch) Knob.onB(!!m.full); Knob.leds();
       renderRadio(); renderFlex(); if (m.full || 'keying' in m.patch) renderStInfo(); if (S.view === 'admin' && S.cfg && (m.full || 'connected' in m.patch || 'status' in m.patch)) renderDeviceCards(); break;
     case 'auLevel': AuLvl.meter(m); break;
     case 'auState': AuLvl.state(m); break;
@@ -284,7 +284,7 @@ function renderRadio() {
     tabs.append(tab);
   }
   $('#sliceCtl').classList.toggle('hidden', !r.caps.slices);
-  $('#rdQuiet').disabled = !isCtl();
+  $('#rdQuiet').disabled = $('#rdRep').disabled = !isCtl();
   if (!a) { $('#freq').textContent = fmtFreq(0); renderVfoB(); return; }
   $('#freq').textContent = fmtFreq(a.freq); $('#freq').classList.toggle('tx', !!r.tx && !r.split);
   const word = r.caps.slices ? 'Slice ' : 'VFO ';
@@ -553,7 +553,7 @@ function renderStInfo() {
   const nice = (v) => v === 'RXANT' ? 'RX ANT' : v === 'TX' ? (LANG === 'de' ? 'wie TX' : 'as TX') : v.replace('_', ' ');
   if (a && a.enabled) parts.push(h('span', { class: 'chip small ' + (a.ok ? 'ok' : 'bad'), title: t('antLockHint') }, '🔒 TX ' + nice(a.tx) + ' · RX: ' + nice(a.rx) + (a.ok ? '' : ' ⚠')));
   if (x.relay) parts.push(h('span', { class: 'chip small ' + (x.relay.error ? 'bad' : x.relay.active > 0 ? 'ok' : ''), title: x.relay.error || '' }, (LANG === 'de' ? 'Relais ' : 'Relay ') + (x.relay.active > 0 ? 'R' + x.relay.active : x.relay.active === 0 ? (LANG === 'de' ? 'aus' : 'off') : '?') + (x.relay.pendingTx ? ' ⏳' : '') + (x.relay.watchdogOff ? ' WD' : '')));
-  if (x.fc) parts.push(h('span', { class: 'chip small ' + (x.fc.link === 'connected' ? 'ok' : x.fc.link === 'error' ? 'bad' : ''), title: x.fc.error || x.fc.port }, 'FC ' + (['A', 'B', 'RIT'][x.fc.target || 0]) + ' ' + (x.fc.step >= 1000 ? x.fc.step / 1000 + 'k' : x.fc.step)));
+  if (Knob.cfg.fc.on) { const s = Knob.st.fc; parts.push(h('span', { class: 'chip small ' + (s === 'ready' ? 'ok' : s === 'busy' || s === 'unsup' ? 'bad' : ''), title: 'FlexControl' }, 'FC ' + (s === 'ready' ? ['A', 'B', 'RIT'][Knob.target] + ' ' + (n => n >= 1000 ? n / 1000 + 'k' : n)(Knob.target === 2 ? Math.min(S.step, FC_RIT_MAX) : S.step) : '–'))); }
   box.innerHTML = ''; box.append(...parts);
 }
 function renderSdrCtl() {
@@ -767,7 +767,7 @@ function tuneSteps(n) { const a = act(); if (!a) return; const f = Math.round((a
 function initVfo() {
   const steps = [1, 10, 50, 100, 500, 1000, 2500, 5000, 10000];
   const sel = $('#stepSel'); for (const s of steps) sel.append(h('option', { value: s }, s >= 1000 ? s / 1000 + ' kHz' : s + ' Hz')); sel.value = S.step;
-  sel.onchange = () => { S.step = +sel.value; localStorage.setItem('mlr_step', S.step); };
+  sel.onchange = () => { S.step = +sel.value; localStorage.setItem('mlr_step', S.step); renderStInfo(); };
   vfoInput($('#freq'), tuneSteps, () => (act() || {}).freq, 'tune');
   vfoInput($('#freqB'), tuneStepsB, hzB, 'tuneB');
   $('#splitBtn').onclick = () => radioCmd({ cmd: 'split', on: !S.radio.split });
@@ -1016,7 +1016,8 @@ const Foot = {
   async choose() {
     if (!this.ok()) return;
     let p; try { p = await navigator.serial.requestPort(); } catch (e) { if (e.name !== 'NotFoundError') toast(e.message, 'error'); return; }
-    for (const q of await navigator.serial.getPorts()) if (q !== p && q.forget) { try { await q.forget(); } catch {} }   // nur ein Port, sonst wäre die Wahl nicht eindeutig
+    if (isFcPort(p)) return toast(t('footIsFc'), 'warn');
+    for (const q of await navigator.serial.getPorts()) if (q !== p && !isFcPort(q) && q.forget) { try { await q.forget(); } catch {} }   // nur ein Port, sonst wäre die Wahl nicht eindeutig
     if (PttClock.w) PttClock.w.postMessage({ foot: 'reopen' });
   },
   text() { return this.down ? t('footDown') : t({ ready: 'footReady', closed: 'footClosed', busy: 'footBusy', unsupported: 'footUnsup' }[this.state] || 'footNoPort'); },
@@ -1721,7 +1722,6 @@ function devSection(name, title, on, hint, ...fields) {
 const sel = (name, cur, opts) => h('select', { name }, ...opts.map(o => { const [val, lbl] = Array.isArray(o) ? o : [o, o]; return h('option', { value: val, selected: String(cur) === String(val) }, lbl); }));
 const chk = (name, on, label) => h('label', { class: 'switch small' }, h('input', { type: 'checkbox', name, checked: !!on }), ' ' + label);
 const R820 = [0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28.0, 29.7, 32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6];
-const FC_ACTIONS = { none: ['— keine —', '— none —'], step: ['Schrittweite 10/100/1000 Hz', 'Step 10/100/1000 Hz'], target: ['Knopf-Ziel weiter (A → B → RIT)', 'Knob target (A → B → RIT)'], targetA: ['Ziel VFO A', 'Target VFO A'], targetB: ['Ziel VFO B', 'Target VFO B'], targetRit: ['Ziel RIT', 'Target RIT'], ab: ['A/B tauschen', 'Swap A/B'], atob: ['A → B', 'A → B'], split: ['SPLIT ein/aus', 'SPLIT on/off'], rit: ['RIT ein/aus', 'RIT on/off'], ritclr: ['RIT löschen', 'Clear RIT'], bandup: ['Band +', 'Band +'], banddn: ['Band −', 'Band −'], mode: ['Mode weiter', 'Next mode'], filter: ['Filter 250/400/2400', 'Filter 250/400/2400'], nb: ['NB ein/aus', 'NB on/off'], nr: ['NR ein/aus', 'NR on/off'], rxant: ['RX ANT ein/aus', 'RX ANT on/off'] };
 // Flex: abweichende Antennenanschlüsse pro Band (z. B. 2 m → XVTA); leer = allgemeine Einstellung
 function antBandEditor(cur, txOpts, rxOpts, L) {
   const dflt = ['', L('— allgemein —', '— general —')];
@@ -1835,20 +1835,6 @@ function extraSections(type, v) {
     chk('rlUnassignedOff', v('rlUnassignedOff', false), L('Bänder ohne Relais: alle aus', 'bands without relay: all off')),
     chk('rlOffOnExit', v('rlOffOnExit', true), L('beim Trennen alle Relais aus', 'all relays off on disconnect')),
     fld('rlWatchdog', L('Watchdog ohne CAT (s)', 'Watchdog without CAT (s)'), h('input', { name: 'rlWatchdog', type: 'number', min: 3, max: 120, value: v('rlWatchdog', 10) }))));
-  if (scp) return out;   // FlexControl nur K3S/FT-2000
-  // FlexControl
-  const fmap = {}; for (const part of String(v('fcMap', 'X1S=step,X2S=target,X3S=split,X1C=ab,X2C=ritclr,X3C=atob,X1L=bandup,X2L=banddn,X3L=rit')).split(',')) { const [k, a] = part.split('='); fmap[k] = a; }
-  const fcIn = h('input', { type: 'hidden', name: 'fcMap', value: Object.entries(fmap).map(([k, a]) => k + '=' + a).join(',') });
-  const fupd = () => { fcIn.value = [...document.querySelectorAll('.fcmap select')].map(x => x.dataset.code + '=' + x.value).join(','); };
-  const codes = [['X1S', 'AUX 1 kurz'], ['X1C', 'AUX 1 doppelt'], ['X1L', 'AUX 1 lang'], ['X2S', 'AUX 2 kurz'], ['X2C', 'AUX 2 doppelt'], ['X2L', 'AUX 2 lang'], ['X3S', 'AUX 3 kurz'], ['X3C', 'AUX 3 doppelt'], ['X3L', 'AUX 3 lang']];
-  const fgrid = h('div', { class: 'fcmap wide' }, ...codes.map(([c, l]) => h('label', { class: 'small' }, h('span', {}, LANG === 'de' ? l : l.replace('kurz', 'short').replace('doppelt', 'double').replace('lang', 'long')),
-    h('select', { 'data-code': c, onchange: fupd }, ...Object.entries(FC_ACTIONS).map(([a, n]) => h('option', { value: a, selected: (fmap[c] || 'none') === a }, LANG === 'de' ? n[0] : n[1]))))));
-  out.push(devSection('fcEnabled', 'FlexControl', v('fcEnabled', false), t('fcHint'),
-    fld('fcPort', L('Anschluss (COMx oder tcp:host:port)', 'Port (COMx or tcp:host:port)'), h('input', { name: 'fcPort', value: v('fcPort', ''), placeholder: 'tcp:192.168.1.20:5001' }), 'wide'),
-    chk('fcAccel', v('fcAccel', true), L('Beschleunigung', 'acceleration')),
-    chk('fcReverse', v('fcReverse', false), L('Drehrichtung umkehren', 'reverse direction')),
-    fld('fcStep', L('Schritt beim Start', 'Initial step'), sel('fcStep', v('fcStep', 10), [[10, '10 Hz'], [100, '100 Hz'], [1000, '1 kHz']])),
-    fgrid, fcIn));
   return out;
 }
 // Werte aus ML-Control (%AppData%\ML-Control\settings*.ini) in den Dialog übernehmen
