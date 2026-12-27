@@ -1,0 +1,20 @@
+﻿ML-Remote Link 1.1.0
+
+Verbindet Logprogramme auf diesem PC mit ML-Remote. Nötig ist ML-Remote 1.9.30 oder neuer auf dem Gateway.
+
+1. Adresse, Benutzer und Passwort eintragen (dieselben wie im Browser) und auf "Verbinden" klicken.
+2. ML-Remote im Browser öffnen und ein Radio wählen. Link folgt diesem Radio.
+   Ohne Kontrolle zeigt das Logprogramm nur an.
+3. Mit "Hinzufügen" einen Port anlegen:
+   CAT       im Logprogramm als FlexRadio 6xxx einstellen, egal welches Radio gewählt ist
+   PTT       Leitung DTR oder RTS ein = senden; in SSB kommt der Ton vom Mikrofon im Browser
+   WinKeyer  im Logprogramm als WinKeyer einstellen; den CW-Text sendet das Radio
+   COM-Ports brauchen den Treiber USBip (https://github.com/vadimgrn/usbip-win2/releases). TCP geht ohne.
+4. Ton aus dem Logprogramm (Windows 11): Programm wählen und Haken setzen. Startet das Logprogramm PTT,
+   sendet ML-Remote dessen Ton statt des Mikrofons im Browser, z. B. für den SSB-CQ.
+   Der Pegel lässt sich ohne Senden prüfen: im Logprogramm etwas abspielen und die Anzeige beobachten.
+   PTT im Browser und am Fußschalter des Browsers sendet weiterhin das Mikrofon.
+5. UDP-Logging: jedes neue QSO aus ML-Remote geht an Empfänger und Port, Format N1MM oder WSJT-X.
+
+Das Fenster schließen heißt: Link läuft neben der Uhr weiter. Ganz beenden mit "Beenden".
+Bei Fragen: "Protokoll" öffnen und speichern.
