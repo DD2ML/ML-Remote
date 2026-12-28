@@ -12,6 +12,7 @@ const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const DEFAULTS = {
   station: { callsign: 'DD2ML', locator: 'JN68GI', name: 'ML-Remote', ntp: true, ntpServers: 'ptbtime1.ptb.de, pool.ntp.org' },
   ags: [],
+  interlock: { enabled: false, opti: {} },   // Optibeam 12/17 m gegen 10/15/20 m, opti: AG-Id -> Ausgangsnummern mit Optibeam
   http: { port: 8080, bind: '0.0.0.0', trustProxy: [] },   // trustProxy: IPs vertrauter Reverse-Proxys, z.B. ["192.168.1.20"]
   https: { enabled: true, port: 8443, certFile: '', keyFile: '' },
   radios: [],                 // Geräteliste, siehe RADIO_DEFAULTS

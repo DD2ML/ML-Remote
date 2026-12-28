@@ -460,5 +460,15 @@ Das Gateway fragt alle 5 Minuten selbst einen NTP-Server ab (Einstellungen → S
   - Die alte Einstellung im Gerätedialog (COMx oder tcp:host:port) entfällt und wird nicht übernommen.
 - Bedienknöpfe (auch RC-28 und CTR2-MIDI): Band-, Split- und Mode-Tasten sind am FT-2000 jetzt vom ersten Moment des Sendens an gesperrt.
 
+## Neu in 1.9.49
+- **Interlock Optibeam**: Steht ein Gerät auf 12 oder 17 m (auch nur zum Hören), kann kein anderes auf 10, 15 oder 20 m senden, solange im Stack dieses Bandes eine Taste mit Optibeam aktiv ist. Ist nur eine andere Antenne gewählt, bleibt das Senden frei. Andere Bänder sind nicht betroffen. Ab Werk aus.
+  - Einrichten: „Admin“ › Bereich „Interlock Optibeam“ unter der Antenna Genius. Alle Tasten anhaken, an denen der Optibeam beteiligt ist, auch in Kombination, dann einschalten.
+  - Zwei Geräte auf 12/17 m: Wer zuerst dort war, darf senden, das andere ist gesperrt.
+  - Die Sperre gilt für SSB, CW, FT8/FT4, RTTY, RADE, Abstimmen, Link und Maestro. Wechselt ein anderes Gerät auf 12/17 m oder wird der Stack umgeschaltet, endet eine laufende Sendung sofort.
+  - Meldet die Antenna Genius nichts, ist im Zweifel gesperrt.
+  - Flex: ML-Remote liest über eine stille Verbindung mit und sperrt das Senden im Radio, also auch für SmartSDR und Maestro. Ohne angemeldeten Client zählt das Flex nicht. Ist im Dialog keine IP eingetragen, geht das erst, wenn das Radio einmal gewählt war oder nur ein Flex im Netz ist.
+  - K3S, FT-2000, IC-7300 und FT-710 bleiben bei eingeschaltetem Interlock dauerhaft verbunden, der COM-Port ist also belegt. Ausgeschaltete Geräte zählen nicht.
+  - Grenzen: Senden direkt am Gerät oder über andere Programme (z. B. N1MM über microHAM) kann ML-Remote bei diesen vier Radios nicht verhindern. Läuft ML-Remote nicht, gibt es keine Sperre. Es ersetzt keinen Schutz in der Hardware.
+
 ## Lizenz
 ML-Remote steht unter der GNU General Public License, Version 3. Quelltext: https://github.com/DD2ML/ML-Remote. Lizenztext und Hinweise zu verwendeten Komponenten liegen im Ordner `app` (`LICENSE`, `THIRD-PARTY-NOTICES.md`).

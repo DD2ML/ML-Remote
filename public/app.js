@@ -1685,6 +1685,20 @@ function renderDeviceCards() {
       h('div', { class: 'devbtns' }, h('button', { class: 'btn small', onclick: () => openDevDlg('ag', d) }, t('edit')), h('button', { class: 'btn small ghost', onclick: () => delDev('ags', d) }, t('del')))));
   }
   gc.append(h('button', { class: 'devcard add', onclick: () => openDevDlg('ag', null) }, h('span', { class: 'plus' }, '+'), t('addAg')));
+  renderIlk();
+}
+// Interlock Optibeam: an/aus und Stack-Tasten auf 10/15/20 m, an denen der Optibeam beteiligt ist
+function renderIlk() {
+  const box = $('#ilkBox'), c = S.cfg.interlock || { enabled: false, opti: {} }; box.innerHTML = ''; if (!(S.cfg.ags || []).length) return box.append(h('p', { class: 'muted small' }, t('ilkNoAg')));
+  const save = (mut) => saveCfg(x => { x.interlock = x.interlock || { enabled: false, opti: {} }; x.interlock.opti = x.interlock.opti || {}; mut(x.interlock); }).then(renderIlk).catch(e => { toast(e.message, 'error'); renderIlk(); });
+  box.append(h('label', { class: 'chk' }, h('input', { type: 'checkbox', id: 'ilkOn', checked: c.enabled ? '' : null, onchange: (e) => save(i => { i.enabled = e.target.checked; }) }), ' ', t('ilkOn')));
+  for (const d of S.cfg.ags) {
+    const live = (S.stacks || []).find(x => x.id === d.id), marks = (c.opti || {})[d.id] || [], ok = live && live.groups.length;
+    if (!ok) { box.append(h('p', { class: 'muted small' }, d.name + ': ' + t('ilkOffline'))); continue; }
+    const gs = live.groups.filter(g => g.bands.some(i => { const b = live.bands.find(x => x.idx === i); return b && [14.2e6, 21.2e6, 28.5e6].some(f => f >= b.lo && f <= b.hi); }));
+    if (!gs.length) box.append(h('p', { class: 'muted small' }, d.name + ': ' + t('noStack')));
+    for (const g of gs) box.append(h('div', { class: 'ilkgrp' }, h('b', {}, g.name), ...g.outputs.map(o => h('label', { class: 'chk' }, h('input', { type: 'checkbox', checked: marks.includes(o.num) ? '' : null, onchange: (e) => save(i => { const l = new Set(i.opti[d.id] || []); e.target.checked ? l.add(o.num) : l.delete(o.num); i.opti[d.id] = [...l]; }) }), ' ', o.name))));
+  }
 }
 async function delDev(list, d) {
   if (!confirm(t('confirmDel') + ' ' + d.name)) return;

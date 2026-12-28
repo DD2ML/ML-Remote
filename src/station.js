@@ -6,6 +6,7 @@ const auth = require('./auth');
 const logbook = require('./logbook');
 const Rotor = require('./rotor');
 const AntennaGenius = require('./ag');
+const { Interlock } = require('./interlock');
 const Cluster = require('./cluster');
 const { Wavelog, lookupMode } = require('./wavelog');
 const Rig = require('./rig');
@@ -38,6 +39,7 @@ class Station {
     this.migrateWavelog();
     this.wlTimer = setInterval(() => this.wlRetry(), 60000);
     setTimeout(() => this.wlSyncAll(), 10000).unref(); this.wlSyncTimer = setInterval(() => this.wlSyncAll(), 5 * 60000); this.wlSyncTimer.unref();   // Wavelog-QSOs für DUPE/DXCC
+    this.ilk = new Interlock(this);
     this.syncRigs();
   }
 
@@ -56,7 +58,7 @@ class Station {
     for (const d of devs) {
       const rig = this.rigs.get(d.id);
       if (!rig) { const nr = new Rig(this, d); this.rigs.set(d.id, nr); if (nr.permanent()) nr.ensureRunning(); continue; }
-      if (JSON.stringify(rig.dev) !== JSON.stringify(d)) rig.restart(d);
+      if (JSON.stringify(rig.dev) !== JSON.stringify(d)) rig.restart(d); else if (rig.permanent()) rig.ensureRunning(); else rig.checkIdle();   // Interlock ein-/ausgeschaltet
     }
     this.pushRadios();
   }
@@ -94,6 +96,11 @@ class Station {
   flexVersion() {
     const all = this.flexVers = this.flexVers || cfgMod.readJson('flexversion.json', {}), n = (v) => v.split('.').map(Number);
     return Object.values(all).map(x => x.version).sort((a, b) => { const p = n(a), q = n(b); for (let k = 0; k < 4; k++) if ((p[k] || 0) !== (q[k] || 0)) return (q[k] || 0) - (p[k] || 0); return 0; })[0] || '';
+  }
+  // Adresse eines Flex wie in flexOthers: fest eingetragen, zuletzt verbunden oder das einzige echte Flex im Netz
+  flexIpOf(r) {
+    if (r.radio && r.radio.ip) r.flexIp = r.radio.ip; const ip = String(r.dev.ip || '').trim() || r.flexIp; if (ip) return ip;
+    const emu = new Set([...this.rigs.values()].map(x => x.dev.fxIp).filter(Boolean)), real = [...this.flexSeen.keys()].filter(x => !emu.has(x)); return real.length === 1 ? real[0] : '';
   }
   flexOthers(r) {
     if (r.radio && r.radio.ip) r.flexIp = r.radio.ip;
@@ -177,7 +184,7 @@ class Station {
       return { wkd: r.worked > 0, dupe: !!r.dupe, newCtry: !!r.newCountry, newBand: !!r.newBand && !r.newCountry };
     } catch { return null; }
   }
-  async stopAll() { await Promise.all([...this.rigs.values()].map(r => r.stopRadio('Gateway beendet'))); for (const e of this.pgxls.values()) e.pg.stop(); for (const e of this.oms.values()) e.amp.stop(); for (const a of (this.ags || new Map()).values()) a.stop(); }
+  async stopAll() { this.ilk.stop(); await Promise.all([...this.rigs.values()].map(r => r.stopRadio('Gateway beendet'))); for (const e of this.pgxls.values()) e.pg.stop(); for (const e of this.oms.values()) e.amp.stop(); for (const a of (this.ags || new Map()).values()) a.stop(); }
 
   startAux() {
     this.rotors = new Map();

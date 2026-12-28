@@ -91,7 +91,7 @@ class Rig {
   // Läuft FT8 ohne Benutzer weiter, wird es nach 5 Minuten beendet (außer mitten in einer Aussendung).
   checkIdle() {
     if (!this.running) return;
-    if (this.permanent()) return;   // Flex-Emulation: dauerhaft verbunden
+    if (this.permanent()) return;   // Flex-Emulation oder Interlock: dauerhaft verbunden
     if (this.clients().length) { this.aloneSince = 0; clearTimeout(this.idleTimer); this.idleTimer = null; return; }
     if (!this.aloneSince) this.aloneSince = Date.now();
     if (this.ftx.on_ && !this.tx && !this.ftx.sending && Date.now() - this.aloneSince > 5 * 60000) this.ftx.stop('niemand hat das Radio gewählt');
@@ -110,7 +110,7 @@ class Rig {
     const got = r.setFilterWidth(3000, mode);
     if (typeof got === 'number' && got < 3000 && !this.digWarned) { this.digWarned = true; this.broadcast({ t: 'notice', level: 'warn', text: `${this.dev.name}: in ${mode} höchstens ${(got / 1000).toFixed(1).replace('.', ',')} kHz Bandbreite` }); }
   }
-  permanent() { return !!(this.dev.fxEnabled && this.dev.type !== 'flex'); }
+  permanent() { return this.dev.type !== 'flex' && !!(this.dev.fxEnabled || (this.dev.type !== 'demo' && this.st.ilk.on)); }   // Flex-Emulation oder Interlock (Frequenz muss bekannt sein)
   state() { return this.radio && this.running ? this.radio.state : { connected: false, status: 'nicht verbunden (nicht gewählt)', model: this.radio ? this.radio.state.model : '', slices: [], caps: {} }; }
 
   // ---------- Letzter Stand des Flex (je Radio, nicht je Benutzer) ----------
@@ -424,7 +424,7 @@ class Rig {
     if (!this.radio || !this.radio.state.connected) return 'Radio nicht verbunden';
     const s = this.txSlice(); if (!s || !this.inTxBand(s.freq)) return 'Sendefrequenz außerhalb der freigegebenen Bänder';
     if (this.antCfg().enabled && !this.antOk) return 'Antennenanschlüsse entsprechen nicht der Vorgabe – Senden gesperrt, bis sie stimmen';
-    return this.pwrWhy() || null;
+    return this.st.ilk.check(this, s.freq) || this.pwrWhy() || null;
   }
 
   // ---------- Senden ----------
@@ -447,7 +447,7 @@ class Rig {
   unkey(reason) {
     if (!this.tx) return;
     const t = this.tx; this.tx = null; this.swrHigh = 0; if (t.mic) this.send(t.mic, { t: 'mic', on: false }); if (t.play) this.vp.ended(t.play, reason); if (t.rtty) this.rtty.ended(t.rtty, reason); if (t.rade) this.rade.ended(t.rade);
-    if (t.kind === 'voice' && !t.emu && /^(Zeitlimit|SWR|STOP TX)/.test(reason)) this.txBlock = t.user;
+    if (t.kind === 'voice' && !t.emu && /^(Zeitlimit|SWR|STOP TX|Gesperrt)/.test(reason)) this.txBlock = t.user;
     if (t.kind === 'ftx' && /^SWR/.test(reason)) this.ftx.cqMode = false;   // CQ darf nach dem SWR-Schutz nicht von selbst weiterlaufen
     const r = this.radio;
     try {
@@ -461,7 +461,7 @@ class Rig {
     const dur = Math.round((Date.now() - t.since) / 100) / 10;
     if (t.kind === 'emucw' && r && r.keying) r.keying.paddle(false);
     // Senden vom Bedien-Client wurde abgebrochen: Taste los und gesperrt, bis 1 s lang nicht gegeben wurde
-    if (t.emu && /^(Zeitlimit|SWR|STOP TX|Antennen|Heartbeat|Admin)/.test(reason)) { this.emuBlock = reason; this.emuTry = Date.now(); if (this.emu) this.emu.cwAllUp(reason); }
+    if (t.emu && /^(Zeitlimit|SWR|STOP TX|Antennen|Heartbeat|Admin|Gesperrt)/.test(reason)) { this.emuBlock = reason; this.emuTry = Date.now(); if (this.emu) this.emu.cwAllUp(reason); }
     cfgMod.appendLine('txlog.jsonl', { ts: new Date(t.since).toISOString(), radio: this.dev.name, user: t.user, kind: t.kind, freq: t.freq, mode: t.mode, sec: dur, end: reason });
     this.log(`TX Ende (${t.user}, ${t.kind}, ${dur}s): ${reason}`);
     if (!['losgelassen', 'CW fertig', 'FT8 fertig', 'Tune aus', voice.DONE, RTTY_DONE, RADE_DONE].includes(reason)) this.broadcast({ t: 'notice', level: 'warn', text: `${this.dev.name}: Senden beendet – ${reason}` });
@@ -823,7 +823,7 @@ class Rig {
     if (!this.radio || !this.radio.state.connected) return 'Radio nicht verbunden';
     const s = this.txSlice(); if (!s || !this.inTxBand(s.freq)) return 'Sendefrequenz außerhalb der freigegebenen Bänder';
     if (this.antCfg().enabled && !this.antOk) return 'Antennenanschlüsse entsprechen nicht der Vorgabe – Senden gesperrt, bis sie stimmen';
-    return this.pwrWhy() || null;
+    return this.st.ilk.check(this, s.freq) || this.pwrWhy() || null;
   }
   // CW-Taste: nur, solange Senden erlaubt ist; nach einem Abbruch erst wieder nach 1 s Pause
   emuCwAllowed() {

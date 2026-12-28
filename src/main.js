@@ -15,7 +15,7 @@ const { listDevices } = require('./radios/soundcard');
 const { nativeRequire } = require('./native');
 
 const voice = require('./voice');
-const VERSION = '1.9.48'; process.env.MLR_VERSION = VERSION;
+const VERSION = '1.9.49'; process.env.MLR_VERSION = VERSION;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
 
@@ -278,6 +278,7 @@ async function api(req, res, url) {
       const RT = ['flex', 'k3s', 'ft2000', 'ic7300', 'ft710', 'demo'], OT = ['gs232-tcp', 'gs232-serial', 'rotctld', 'nodered'];
       merged.radios = (merged.radios || []).filter(d => d && RT.includes(d.type)).map(d => ({ ...cfgMod.RADIO_DEFAULTS[d.type], ...d, id: d.id || cfgMod.newId('radio'), name: String(d.name || d.type).slice(0, 40) }));
       merged.ags = (merged.ags || []).filter(d => d && String(d.host || '').trim()).map(d => ({ id: d.id || cfgMod.newId('ag'), name: String(d.name || 'Antenna Genius').slice(0, 40), type: 'ag', host: String(d.host).trim().slice(0, 100), port: Math.max(1, Math.min(65535, +d.port || 9007)) }));
+      merged.interlock = require('./interlock').clean(merged.interlock, merged.ags);
       merged.rotors = (merged.rotors || []).filter(d => d && OT.includes(d.type)).map(d => ({ ...cfgMod.ROTOR_DEFAULTS[d.type], ...d, id: d.id || cfgMod.newId('rotor'), name: String(d.name || 'Rotor').slice(0, 40), antennas: cfgMod.cleanAntennas(d.antennas) }));
       cfgMod.save(merged); const httpChanged = JSON.stringify(merged.http) !== JSON.stringify(cfg.http) || JSON.stringify(merged.https) !== JSON.stringify(cfg.https);
       const changed = (k) => JSON.stringify(merged[k]) !== JSON.stringify(cfg[k]);
