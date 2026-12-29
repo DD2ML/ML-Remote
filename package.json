@@ -1,6 +1,6 @@
 {
   "name": "ml-remote",
-  "version": "1.9.49",
+  "version": "1.9.50",
   "description": "ML-Remote – Fernbedienung für Amateurfunkstationen im Browser",
   "main": "src/main.js",
   "private": true,

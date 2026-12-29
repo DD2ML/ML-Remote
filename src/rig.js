@@ -6,6 +6,7 @@ const cfgMod = require('./config');
 const auth = require('./auth');
 const { Encoder, decode } = require('../public/adpcm');
 const { Limiter, Agc } = require('../public/level');
+const eq = require('./eq');
 const RX_RATE = 12000;
 const voice = require('./voice');
 const { Ftx } = require('./ftx');
@@ -34,7 +35,6 @@ class Rig {
     this.ftx = new Ftx(this); this.rtty = new Rtty(this); this.rade = new Rade(this); this.vp = new voice.Player(this);
   }
   get cfg() { return this.st.cfg; }
-  get txEnabled() { return this.st.txEnabled; }
   log(msg) { this.st.log(`[${this.dev.name}] ${msg}`); }
   pushRadios() { this.st.pushRadios(); }
   clients() { return [...this.st.clients].filter(c => c.rigId === this.id); }
@@ -301,6 +301,19 @@ class Rig {
     const now = Date.now(); if (now - (this.vlimAt || 0) > 250) l.reset(); this.vlimAt = now;   // neuer Durchgang: kein Rest vom vorigen
     return l.process(f);
   }
+  // ---------- Equalizer für gesendete Sprache (Browser und Sprachspeicher), je Benutzer und Radio in eq.json ----------
+  eqAll() { return this.st.eqs || (this.st.eqs = cfgMod.readJson('eq.json', {})); }
+  eqOf(user) { return eq.clean(this.eqAll()[user + '|' + this.id]); }
+  eqMsg(user) { return { t: 'eq', radio: this.id, bands: eq.BANDS, max: eq.MAX, ...this.eqOf(user) }; }
+  eqSet(user, m, from) {
+    this.eqAll()[user + '|' + this.id] = eq.clean(m);
+    for (const x of this.clients()) if (x !== from && x.user.name === user) this.send(x, this.eqMsg(user));
+    clearTimeout(this.st.eqT); this.st.eqT = setTimeout(() => { try { cfgMod.writeJson('eq.json', this.eqAll()); } catch (e) { this.log('Equalizer speichern: ' + e.message); } }, 400);
+  }
+  speechOut(f, user) {
+    const q = this.eqf || (this.eqf = new eq.Equalizer()), now = Date.now(); if (now - (this.eqAt || 0) > 250) q.reset(); this.eqAt = now;   // neuer Durchgang: kein Rest vom vorigen
+    q.set(this.eqOf(user)); return this.voiceOut(q.process(f));
+  }
   auClients() { return [...this.st.clients].filter(c => c.auWatch === this.id); }
   auState(c) { const m = { t: 'auState', radio: this.id, ...this.audioLevels(), running: !!this.running }; for (const x of c ? [c] : this.auClients()) this.send(x, m); }
   initAudioLevels(r) {
@@ -385,7 +398,7 @@ class Rig {
     if (data[0] !== 3) return;
     if (!this.tx || this.tx.user !== c.user.name || this.tx.kind !== 'voice' || this.tx.la || this.tx.play) return;   // la/play: Ton kommt aus dem Logprogramm bzw. Sprachspeicher
     if (this.tx.rade) return this.rade.mic(decode(data, 1));
-    this.radio.txAudio(this.voiceOut(decode(data, 1)));
+    this.radio.txAudio(this.speechOut(decode(data, 1), c.user.name));
   }
 
   // ---------- Rechte ----------
@@ -418,10 +431,9 @@ class Rig {
   bandOf(hz) { return antBandOf(hz); }
   inTxBand(hz) { const mhz = hz / 1e6; return this.cfg.txBands.some(([a, b]) => mhz >= a && mhz <= b); }
   txAllowed(c) {
-    if (!this.txEnabled) return 'Senden ist vom Admin deaktiviert';
     if (!this.isController(c)) return 'Nur wer die Kontrolle hat, darf senden';
     if (!this.can(c, 'operator') || !c.user.tx) return 'Keine Sendeberechtigung';
-    if (!this.radio || !this.radio.state.connected) return 'Radio nicht verbunden';
+    if (!this.radio || !this.radio.state.connected) return 'Radio nicht verbunden'; if (this.trxOff()) return 'Das Radio ist ausgeschaltet';
     const s = this.txSlice(); if (!s || !this.inTxBand(s.freq)) return 'Sendefrequenz außerhalb der freigegebenen Bänder';
     if (this.antCfg().enabled && !this.antOk) return 'Antennenanschlüsse entsprechen nicht der Vorgabe – Senden gesperrt, bis sie stimmen';
     return this.st.ilk.check(this, s.freq) || this.pwrWhy() || null;
@@ -498,7 +510,7 @@ class Rig {
     if (this.ftx.ctl && this.ftx.ctl.user.name !== this.controller && (this.ftx.txEnabled || this.ftx.sending)) this.ftx.haltTx('Kontrolle gewechselt');
     const users = new Map();
     for (const c of this.clients()) { const u = users.get(c.user.name) || { name: c.user.name, call: c.user.call, role: c.user.role, listening: false, sessions: 0 }; u.listening = u.listening || c.audio; u.sessions++; users.set(c.user.name, u); }
-    this.broadcast({ t: 'station', radio: this.id, controller: this.controller, queue: this.queue, users: [...users.values()], txEnabled: this.txEnabled, tx: this.tx ? { user: this.tx.user, kind: this.tx.kind, since: this.tx.since } : null, txBlock: this.txBlock || '', voice: this.vp.state() });
+    this.broadcast({ t: 'station', radio: this.id, controller: this.controller, queue: this.queue, users: [...users.values()], tx: this.tx ? { user: this.tx.user, kind: this.tx.kind, since: this.tx.since } : null, txBlock: this.txBlock || '', voice: this.vp.state() });
   }
   passControl() {
     const here = new Set(this.clients().map(c => c.user.name));
@@ -558,6 +570,7 @@ class Rig {
   onMessage(c, m) {
     const r = this.radio;
     switch (m.t) {
+      case 'eq': return this.eqSet(c.user.name, m, c);
       case 'audio': c.audio = !!m.on; c.opus = !!m.opus; this.pushState(); return;
       case 'control': return this.onControl(c, m);
       case 'radio': return this.onRadio(c, m);
@@ -601,10 +614,18 @@ class Rig {
       case 'cwstop': if (this.isController(c)) { this.vp.cancel(); if (this.tx && this.tx.kind === 'rtty') { this.unkey('RTTY abgebrochen'); return; } r.cwStop(); if (this.tx && this.tx.kind === 'cw') this.unkey('CW abgebrochen'); } return;
     }
   }
+  trxOff() { const p = this.radio && this.radio.state.power; return p === 'off' || p === 'wait'; }
   onRadio(c, m) {
     this.requireControl(c);
     const r = this.radio, s = m.slice;
     if (!r || !this.running) throw new Error('Radio nicht verbunden');
+    if (m.cmd === 'trx') {   // Radio ein- oder ausschalten
+      if (!r.canPower) throw new Error('Dieses Radio lässt sich nicht per Befehl schalten');
+      if (this.tx || r.state.tx) throw new Error('Nicht während des Sendens'); if (!m.on) { this.rade.stop(''); this.ftx.haltTx('Radio ausgeschaltet'); }
+      this.log(`TRX ${m.on ? 'ein' : 'aus'}geschaltet von ${c.user.name}`);
+      return void r.setTrx(!!m.on).catch((e) => { this.log(e.message); this.send(c, { t: 'notice', level: 'error', text: e.message }); });
+    }
+    if (this.trxOff()) { if (Date.now() - (c.offMsg || 0) < 3000) return; c.offMsg = Date.now(); throw new Error('Das Radio ist ausgeschaltet'); }
     switch (m.cmd) {
       case 'tune': {
         const hz = Math.round(+m.hz); if (!(hz > 100000 && hz < 1.5e9)) return;
@@ -819,8 +840,7 @@ class Rig {
   }
   // Senden vom Bedien-Client – dieselben Sperren wie im Browser (Admin-Freigabe, Bänder, Antennen, Zeitlimit)
   emuTxAllowed() {
-    if (!this.txEnabled) return 'Senden ist vom Admin deaktiviert';
-    if (!this.radio || !this.radio.state.connected) return 'Radio nicht verbunden';
+    if (!this.radio || !this.radio.state.connected) return 'Radio nicht verbunden'; if (this.trxOff()) return 'Das Radio ist ausgeschaltet';
     const s = this.txSlice(); if (!s || !this.inTxBand(s.freq)) return 'Sendefrequenz außerhalb der freigegebenen Bänder';
     if (this.antCfg().enabled && !this.antOk) return 'Antennenanschlüsse entsprechen nicht der Vorgabe – Senden gesperrt, bis sie stimmen';
     return this.st.ilk.check(this, s.freq) || this.pwrWhy() || null;
@@ -890,6 +910,7 @@ class Rig {
     const r = this.radio; if (!this.running || !r || !('lastRx' in r || r.port)) return false;
     if (/^Öffne /.test(r.state.status || '')) return !!this.off;
     if (!r.state.connected) return /^(ic7300|ft710)$/.test(this.dev.type) && /not found|no such file|cannot find|Schnittstelle geschlossen/i.test(r.state.status || '');
+    if (r.canPower) return r.state.power === 'wait' ? !!this.off : r.state.power === 'off';
     return Date.now() - (r.lastRx || 0) > 5000;
   }
   info() {

@@ -36,11 +36,12 @@
       <button id="radioBtn" class="btn small radiobtn" aria-haspopup="listbox"><i class="dot"></i><b id="radioName">Radio</b><span id="radioSub" class="muted"></span><span class="caret">▾</span></button>
       <div id="radioPop" class="radiopop card hidden" role="listbox"></div>
     </div>
+    <button id="trxBtn" class="btn small trxbtn hidden"></button>
     <div class="ctl">
       <span id="ctlText" class="muted small"></span>
       <button id="ctlBtn" class="btn small"></button>
     </div>
-    <button id="txBadge" class="pill txbadge"></button>
+    <span id="txBadge" class="pill txbadge hidden"></span>
     <button id="listenBtn" class="btn small primary"><span data-i18n="listen">Hören</span></button>
     <span id="delay" class="muted small mono"></span>
     <button id="layoutBtn" class="btn ghost small" title="Ansicht anpassen">▦ <span data-i18n="layout">Ansicht</span></button>
@@ -189,6 +190,11 @@
             <div class="row"><button id="tuneBtn" class="btn hidden">TUNE</button><button id="stopTx" class="btn danger grow" data-i18n="stopTx">STOP TX</button></div>
             <div class="row small microw"><span data-i18n="micGain">Mikrofon</span><input type="range" id="micSl" min="-20" max="40" step="1" value="0"><label data-i18n-title="micAutoHint"><input type="checkbox" id="micAuto"> Auto</label></div>
             <div class="row small microw" data-i18n-title="micBoostHint"><span data-i18n="micBoost">Sprachverstärkung</span><input type="range" id="micBoost" min="0" max="20" step="1" value="10" disabled><span id="micBoostV" class="muted"></span></div>
+            <details id="eqBox" class="eq small keep"><summary><span data-i18n="eq">Equalizer</span> <b id="eqSt"></b></summary>
+              <div class="row"><label><input type="checkbox" id="eqOn"> <span data-i18n="eqOn">Ein</span></label><span class="grow"></span><button type="button" class="btn small" id="eqReset" data-i18n="eqReset">Zurücksetzen</button></div>
+              <div id="eqBands"></div>
+              <div class="muted" data-i18n="eqHint"></div>
+            </details>
             <div class="micbar" data-i18n-title="micMark"><i id="micLvl"></i><b></b></div>
             <div class="row"><button class="btn small keep" id="micTest" data-i18n="micTest">Mikrofon testen</button></div>
             <div id="micInfo" class="micinfo"></div>
@@ -402,7 +408,6 @@
       <div class="card">
         <h3><span data-i18n="status">Status</span><span class="grow"></span><button class="btn small" id="aReload" data-i18n="reload">Aktualisieren</button></h3>
         <div id="aStatus" class="mono small"></div>
-        <div class="row"><button class="btn" id="aTxToggle"></button></div>
       </div>
       <div class="card"><h3 data-i18n="txlog">Sendeprotokoll</h3><div class="tablewrap short"><table class="tbl" id="aTxlog"><tbody></tbody></table></div></div>
       <div class="card"><h3 data-i18n="syslog">Systemprotokoll</h3><pre id="aSyslog" class="mono small syslog"></pre></div>

@@ -22,8 +22,14 @@ function findDevice(devs, wanted, dir) {
   return ok.find(d => d.name.toLowerCase() === w) || ok.find(d => d.name.toLowerCase().includes(w)) || null;
 }
 
+// Verschwindet eine Soundkarte, kann der Thread von WASAPI endlos auf sie warten; Schließen würde dann das ganze Gateway anhalten.
+// Solche Streams bleiben hier liegen (auch vor dem Aufräumen durch Node geschützt) und werden erst geschlossen, wenn ihr Thread zu Ende ist.
+const parked = new Set();
+function park(r) { let run = false; try { run = !r.isStreamRunning || r.isStreamRunning(); } catch {} if (run) parked.add(r); else { parked.delete(r); try { r.closeStream(); } catch {} } }
+
 class SoundcardIO {
-  constructor(inName, outName, onAudio, log) {
+  constructor(inName, outName, onAudio, log, watch) {   // watch: Soundkarte kann mit dem Radio verschwinden und wird dann neu gesucht
+    this.watch = !!watch;
     this.inName = inName; this.outName = outName; this.onAudio = onAudio; this.log = log;
     this.dec = new Decimator(4); this.interp = new Interpolator(4);
     this.gRx = 1; this.gTx = 1; this.resetPeaks();
@@ -36,27 +42,54 @@ class SoundcardIO {
   start() {
     let a;
     try { a = audify(); } catch (e) { this.log('Audio-Modul nicht ladbar: ' + e.message); return; }
+    this.a = a; this.active = true;
+    if (this.watch) { clearInterval(this.keep); this.keep = setInterval(() => this.check(), 2000); }
     const devs = rt(a).getDevices();
     const din = findDevice(devs, this.inName, 'in'), dout = findDevice(devs, this.outName, 'out');
     if (this.inName && !din) this.log(`Audio-Eingang „${this.inName}“ nicht gefunden`);
     if (this.outName && !dout) this.log(`Audio-Ausgang „${this.outName}“ nicht gefunden`);
-    if (din) {
-      this.rin = rt(a);
-      this.rin.openStream(null, { deviceId: din.id, nChannels: 1, firstChannel: 0 }, a.RtAudioFormat.RTAUDIO_SINT16, RATE, FRAME, 'ML-Remote RX',
-        (pcm) => {
-          const n = pcm.length >> 1; const f = new Float32Array(n);
-          for (let i = 0; i < n; i++) f[i] = pcm.readInt16LE(i * 2) / 32768;
-          this.onAudio(this.rxLevel(f, this.dec.process(f)));
-        });
-      this.rin.start(); this.log('Audio-Eingang: ' + din.name);
-    }
-    if (dout) {
-      this.rout = rt(a);
-      this.rout.openStream({ deviceId: dout.id, nChannels: 1, firstChannel: 0 }, null, a.RtAudioFormat.RTAUDIO_SINT16, RATE, FRAME, 'ML-Remote TX', null, null);
-      this.rout.start(); this.log('Audio-Ausgang: ' + dout.name);
-      this.outBuf = new Float32Array(0);
+    if (din) this.openIn(rt(a), din);
+    if (dout) this.openOut(rt(a), dout);
+  }
+  openIn(r, din) {
+    const a = this.a; this.inAt = Date.now(); this.got = false;
+    r.openStream(null, { deviceId: din.id, nChannels: 1, firstChannel: 0 }, a.RtAudioFormat.RTAUDIO_SINT16, RATE, FRAME, 'ML-Remote RX',
+      (pcm) => {
+        if (this.rin !== r) { if (parked.delete(r)) setImmediate(() => { try { r.stop(); } catch {} try { r.closeStream(); } catch {} }); return; }   // abgelegt, lebt aber noch: jetzt schließen
+        this.inAt = Date.now(); this.got = true;
+        const n = pcm.length >> 1; const f = new Float32Array(n);
+        for (let i = 0; i < n; i++) f[i] = pcm.readInt16LE(i * 2) / 32768;
+        this.onAudio(this.rxLevel(f, this.dec.process(f)));
+      });
+    this.rin = r; r.start(); this.log('Audio-Eingang: ' + din.name);
+  }
+  openOut(r, dout) {
+    const a = this.a;
+    r.openStream({ deviceId: dout.id, nChannels: 1, firstChannel: 0 }, null, a.RtAudioFormat.RTAUDIO_SINT16, RATE, FRAME, 'ML-Remote TX', null, null);
+    this.outBuf = new Float32Array(0); this.rout = r; r.start(); this.log('Audio-Ausgang: ' + dout.name);
+  }
+  // Radio wird ausgeschaltet: Soundkarte schließen; resume sucht sie, bis sie wieder da ist
+  suspend() { this.active = false; this.shutAll(); }
+  resume() { if (this.active || !this.a) return; this.active = true; this.check(); }
+  // Kommt seit 3 s kein Ton mehr, ist die Soundkarte weg. Kam nach dem Öffnen noch nie Ton (z. B. von Windows gesperrt), nur jede Minute neu versuchen
+  silent() { return !!this.rin && Date.now() - this.inAt > (this.got ? 3000 : 60000); }
+  check() {
+    if (!this.active || !this.a) return;
+    // zweiter Blick nach 300 ms: war nur das Gateway kurz beschäftigt, liegt der Ton schon bereit
+    if (this.silent()) { setTimeout(() => { if (this.active && this.silent()) { this.log('Kein Ton mehr von der Soundkarte, verbinde neu'); this.shutAll(); } }, 300); return; }
+    for (const r of parked) park(r);
+    for (const [k, name, dir, open] of [['rin', this.inName, 'in', 'openIn'], ['rout', this.outName, 'out', 'openOut']]) {
+      if (this[k] || !name) continue;
+      try { const r = rt(this.a), d = findDevice(r.getDevices(), name, dir); if (d) { this[open](r, d); this.failed = ''; } }
+      catch (e) { this.shut(k); if (this.failed !== e.message) { this.failed = e.message; this.log('Audio: ' + e.message); } }
     }
   }
+  // Kam eben noch Ton, lebt die Karte und lässt sich normal schließen, sonst nur ablegen
+  shutAll() {
+    if (this.watch && this.rin && Date.now() - this.inAt > 700) { for (const k of ['rin', 'rout']) { const r = this[k]; this[k] = null; if (r) park(r); } return; }
+    this.shut('rin'); this.shut('rout');
+  }
+  shut(k) { const r = this[k]; this[k] = null; if (!r) return; try { r.stop(); } catch {} try { r.closeStream(); } catch {} }
   rxLevel(raw, f) {
     const g = this.gRx; let a = this.pkIn, b = this.pkRx;
     for (let i = 0; i < raw.length; i++) { const v = Math.abs(raw[i]); if (v > a) a = v; }
@@ -73,16 +106,14 @@ class SoundcardIO {
     while (merged.length - o >= FRAME) {
       const b = Buffer.alloc(FRAME * 2);
       for (let i = 0; i < FRAME; i++) { let s = Math.round(merged[o + i] * 32767); b.writeInt16LE(s > 32767 ? 32767 : s < -32768 ? -32768 : s, i * 2); }
-      this.rout.write(b); o += FRAME;
+      if (this.watch) { try { this.rout.write(b); } catch (e) { this.log('Audio-Ausgang: ' + e.message); this.shut('rout'); return; } } else this.rout.write(b);
+      o += FRAME;
     }
     this.outBuf = merged.slice(o);
   }
   // Rest des Puffers mit Stille auf einen vollen Block auffüllen und ausgeben
   flush() { if (this.rout && this.outBuf && this.outBuf.length) this.write(new Float32Array(Math.ceil((FRAME - this.outBuf.length) / 4) + 1)); }
-  stop() {
-    for (const r of [this.rin, this.rout]) { try { r && r.stop(); r && r.closeStream(); } catch {} }
-    this.rin = this.rout = null;
-  }
+  stop() { clearInterval(this.keep); this.active = false; this.a = null; this.shutAll(); }
 }
 
 module.exports = { SoundcardIO, listDevices };

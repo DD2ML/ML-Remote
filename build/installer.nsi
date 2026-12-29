@@ -4,7 +4,7 @@ Unicode True
 !include "x64.nsh"
 
 !define APP      "ML-Remote"
-!define VERSION  "1.9.49"
+!define VERSION  "1.9.50"
 !define PUBLISHER "DD2ML"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ML-Remote"
 !define STAGE    "stage"

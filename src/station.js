@@ -17,8 +17,6 @@ class Station {
   constructor(cfg) {
     this.cfg = cfg;
     this.clients = new Set(); this.links = new (require('./link').LinkHub)(this);
-    const st = cfgMod.readJson('state.json', {});
-    this.txEnabled = !!st.txEnabled;
     this.chat = [];
     this.logLines = [];
     this.rigs = new Map();                 // Radio-ID -> Rig
@@ -347,7 +345,7 @@ class Station {
     if (rig) {
       rig.userJoined(c.user.name);
       this.send(c, { t: 'radio', full: rig.state() });
-      this.send(c, rig.ftx.status()); this.send(c, rig.rtty.status()); this.send(c, rig.rade.status());
+      this.send(c, rig.eqMsg(c.user.name)); this.send(c, rig.ftx.status()); this.send(c, rig.rtty.status()); this.send(c, rig.rade.status());
       if (rig.ampState) this.send(c, { t: 'amp', amp: rig.ampState });
       else this.send(c, { t: 'amp', amp: null });
       this.send(c, { t: 'antlock', lock: rig.antView() });
@@ -397,13 +395,6 @@ class Station {
     this.sendToUser(name, { t: 'logChanged' });
     this.enrichSpotsFor(auth.activeKey(name));
   }
-  setTxEnabled(on, by) {
-    this.txEnabled = !!on; cfgMod.writeJson('state.json', { txEnabled: this.txEnabled });
-    if (!this.txEnabled) for (const r of this.rigs.values()) r.unkey('Senden vom Admin deaktiviert');
-    this.log(`Senden ${this.txEnabled ? 'freigegeben' : 'gesperrt'} von ${by}`);
-    for (const r of this.rigs.values()) r.pushState();
-  }
-
   // ---------- Nachrichten ----------
   onMessage(c, m) {
     switch (m.t) {
@@ -435,7 +426,6 @@ class Station {
       }
       case 'admin':
         if (!this.can(c, 'admin')) throw new Error('Nur für Admins');
-        if (m.action === 'txEnable') this.setTxEnabled(m.on, c.user.name);
         return;
       case 'pan': {   // Spektrum sichtbar? Tempo dieses Browsers
         c.pan = !!m.on; if ([50, 100, 200].includes(+m.tempo)) c.tempo = +m.tempo;

@@ -4,8 +4,9 @@ const fs = require('fs');
 const path = require('path');
 const { DATA_DIR, freeze } = require('./config');
 
-const TOP = ['config.json', 'users.json', 'layouts.json', 'ptt.json', 'knobs.json', 'sidetone.json', 'rtty.json', 'rade.json', 'freedvreporter.json', 'waterfall.json', 'audiolevels.json', 'flexversion.json', 'state.json', 'selection.json', 'flexclients.json', 'flexstate.json', 'log.json', 'log-migriert.json', 'txlog.jsonl'];
+const TOP = ['config.json', 'users.json', 'layouts.json', 'ptt.json', 'knobs.json', 'sidetone.json', 'rtty.json', 'rade.json', 'freedvreporter.json', 'waterfall.json', 'audiolevels.json', 'eq.json', 'flexversion.json', 'selection.json', 'flexclients.json', 'flexstate.json', 'log.json', 'log-migriert.json', 'txlog.jsonl'];
 // Aus Wavelog abgeholte QSOs (*.wavelog.json) bleiben draußen, sie werden neu geholt
+const OLD = 'state.json';   // frühere Sendesperre: in alten Sicherungen enthalten, wird nicht eingespielt
 const allowed = (n) => TOP.includes(n) || (/^logs\/[^\/\\:*?"<>|]+\.json$/.test(n) && !/\.wavelog\.json$/.test(n)) || /^voice\/[a-z0-9_.@-]+\.json$/.test(n);
 
 function create(version) {
@@ -21,7 +22,7 @@ function create(version) {
 function check(b) {
   if (!b || b.app !== 'ML-Remote' || b.kind !== 'backup' || !b.files || typeof b.files !== 'object') throw new Error('Das ist keine ML-Remote-Sicherung');
   for (const [n, txt] of Object.entries(b.files)) {
-    if (!allowed(n) || typeof txt !== 'string') throw new Error('Unerwartete Datei in der Sicherung: ' + n);
+    if ((!allowed(n) && n !== OLD) || typeof txt !== 'string') throw new Error('Unerwartete Datei in der Sicherung: ' + n);
     if (n.endsWith('.json')) { try { JSON.parse(txt); } catch { throw new Error('Beschädigte Datei in der Sicherung: ' + n); } }
   }
   const has = (n) => Object.hasOwn(b.files, n);
@@ -35,7 +36,7 @@ function restore(b, version) {
   const dir = path.join(DATA_DIR, 'backup'); fs.mkdirSync(dir, { recursive: true });
   const old = path.join(dir, `vor-Wiederherstellung-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   fs.writeFileSync(old, JSON.stringify(create(version)));
-  const names = Object.keys(b.files);
+  const names = Object.keys(b.files).filter(n => n !== OLD);
   for (const n of names) { const f = path.join(DATA_DIR, n); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f + '.neu', b.files[n]); }
   for (const n of names) { const f = path.join(DATA_DIR, n); fs.renameSync(f + '.neu', f); }
   freeze();

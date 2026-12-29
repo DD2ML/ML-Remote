@@ -67,7 +67,7 @@ Unter Admin → Netzwerk die IP des Caddy-Pis bei „Vertraute Reverse-Proxys“
 
 ## Senden
 
-Senden ist nach der Installation gesperrt. Der Admin gibt es frei. PTT fällt ab beim Loslassen, bei Verbindungsverlust, bei fehlendem Heartbeat, nach der maximalen Sendedauer und bei STOP TX. Außerhalb der freigegebenen Sendebereiche (Admin → Station & Senden) wird nicht gesendet.
+Senden darf, wer beim Benutzer das Senderecht hat und die Kontrolle über das Radio besitzt. PTT fällt ab beim Loslassen, bei Verbindungsverlust, bei fehlendem Heartbeat, nach der maximalen Sendedauer und bei STOP TX. Außerhalb der freigegebenen Sendebereiche (Admin → Station & Senden) wird nicht gesendet.
 Tastatur: Leertaste = PTT · F1–F12 = CW-Makros · Esc = Stopp · Mausrad = abstimmen · Strg+Mausrad = Zoom
 
 ## K3/K3S und FT-2000: Funktionen aus ML-Control (neu in 1.7)
@@ -469,6 +469,17 @@ Das Gateway fragt alle 5 Minuten selbst einen NTP-Server ab (Einstellungen → S
   - Flex: ML-Remote liest über eine stille Verbindung mit und sperrt das Senden im Radio, also auch für SmartSDR und Maestro. Ohne angemeldeten Client zählt das Flex nicht. Ist im Dialog keine IP eingetragen, geht das erst, wenn das Radio einmal gewählt war oder nur ein Flex im Netz ist.
   - K3S, FT-2000, IC-7300 und FT-710 bleiben bei eingeschaltetem Interlock dauerhaft verbunden, der COM-Port ist also belegt. Ausgeschaltete Geräte zählen nicht.
   - Grenzen: Senden direkt am Gerät oder über andere Programme (z. B. N1MM über microHAM) kann ML-Remote bei diesen vier Radios nicht verhindern. Läuft ML-Remote nicht, gibt es keine Sperre. Es ersetzt keinen Schutz in der Hardware.
+
+## Neu in 1.9.50
+- **Sendesperre entfallen**: Der Knopf „Senden freigegeben/gesperrt“ und der Schalter unter Admin sind weg. Senden darf, wer beim Benutzer das Senderecht und die Kontrolle über das Radio hat. War das Senden bisher gesperrt, ist es mit diesem Update frei. Bandgrenzen, Interlock, Antennenvorgaben, Zeitlimit und STOP TX bleiben. Oben steht nur noch „TX · Name“, solange gesendet wird.
+- **Radio ein- und ausschalten (FT-710, FT-2000, IC-7300)**: Neben der Radioauswahl steht der Knopf **TRX an** (grün) oder **TRX aus** (rot). Schalten kann, wer die Kontrolle über das Radio hat, nicht während des Sendens. Fehlt die Kontrolle, ist der Knopf grau und durchgestrichen.
+  - Das Radio muss am Strom hängen und sein COM-Port vorhanden sein. Verschwindet beim Ausschalten auch der USB-Anschluss des Radios, geht das Einschalten nur am Gerät.
+  - Soundkarte sowie PTT- und CW-Port verbinden sich nach dem Einschalten von selbst wieder.
+  - FT-2000: Am echten Gerät noch nicht geprüft. Fragt ein anderes Programm (z. B. der microHAM Router) das Radio selbst ab, kann das Einschalten fehlschlagen.
+  - FT-710: RPTT SELECT = OFF einstellen, sofern PTT nicht über diesen Port getastet wird. Windows kann DTR und RTS beim Öffnen eines Ports kurz einschalten.
+- **Equalizer** für die gesendete Sprache: Reiter „Senden“, unter der Sprachverstärkung. Fünf Bänder (100, 300, 800, 1600 und 2700 Hz) mit je −12 bis +12 dB, ab Werk aus. Gespeichert je Benutzer und Radio, auch in der Sicherung.
+  - Wirkt auf die Sprache aus dem Browser und den Sprachspeicher, nicht auf FT8, RTTY, RADE, den Prüfton und den Ton aus Link oder Maestro.
+  - Die Begrenzung kommt nach dem Equalizer, die Spitzen bleiben auf der Höhe des Prüftons. Den Equalizer im Radio ausschalten, sonst wirken beide.
 
 ## Lizenz
 ML-Remote steht unter der GNU General Public License, Version 3. Quelltext: https://github.com/DD2ML/ML-Remote. Lizenztext und Hinweise zu verwendeten Komponenten liegen im Ordner `app` (`LICENSE`, `THIRD-PARTY-NOTICES.md`).

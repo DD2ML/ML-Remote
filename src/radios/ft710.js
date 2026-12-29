@@ -78,7 +78,7 @@ class FT710 extends CatSerialRadio {
     this.state.agcModes = ['off', 'fast', 'med', 'slow', 'auto'];
     this.state.caps = { pan: false, cw: false, slices: false, voiceTx: true };
     this.state.slices = [{ idx: 0, freq: 14200000, mode: 'USB', filterLo: 0, filterHi: 0 }];
-    this.n = 0; this.vs = false; this.vf = { A: 0, B: 0 };
+    this.canPower = true; this.n = 0; this.vs = false; this.vf = { A: 0, B: 0 };
   }
   async start() { await super.start(); if (this.sc.scopeEnabled !== false) this.startScope(); }
 

@@ -15,7 +15,9 @@ function openPort(path, baud, log, wk) {
   const port = new SerialPort({ path, baudRate: baud || 9600, stopBits: wk ? 2 : 1, autoOpen: false, hupcl: false, rtscts: false });
   e.port = port;
   e.open = (quiet) => port.open((err) => {
+    if (e.dead) return void (err || port.close(() => {}));   // inzwischen nicht mehr gebraucht
     if (err) { e.err = err.message; if (!quiet) log(`${path}: ${err.message}`); return; }
+    if (e.had && !wk) log(`${path}: wieder verbunden`); e.had = true;
     // Windows setzt DTR/RTS beim Öffnen oft aktiv – sofort in Ruhelage
     port.set({ rts: e.lines.rts, dtr: e.lines.dtr }, () => {});
     e.err = ''; e.ready = true; for (const w of e.waiters.splice(0)) w();
@@ -24,11 +26,13 @@ function openPort(path, baud, log, wk) {
   port.on('data', (d) => e.onData && e.onData(d));
   port.on('error', (er) => { e.err = er.message; log(`${path}: ${er.message}`); });
   port.on('close', () => { e.ready = false; });
+  // Verschwindet der Port mit dem ausgeschalteten Radio, alle 3 s neu versuchen. Ein von einem anderen Programm belegter Port wird nicht weggenommen
+  if (!wk) e.retry = setInterval(() => { if (!e.ready && !port.isOpen && !port.opening && (e.had || !/denied|permission|busy|lock/i.test(e.err))) e.open(true); }, 3000);
   return e;
 }
 function closePort(e) {
   if (!e || --e.refs > 0) return;
-  pool.delete(e.path);
+  pool.delete(e.path); clearInterval(e.retry); e.dead = true; if (!e.port.isOpen) return;   // öffnet er sich gerade erst, schließt ihn e.open
   try { e.port.set({ rts: false, dtr: false }, () => { try { e.port.close(); } catch {} }); } catch { try { e.port.close(); } catch {} }
 }
 function setLine(e, line, on) {
