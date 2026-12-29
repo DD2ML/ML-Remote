@@ -106,6 +106,40 @@ class FlexRadio extends RadioBase {
     });
   }
   send(text) { this.cmd(text).catch((e) => this.log(e.message)); }
+  // Einstellung durch den Benutzer: Lehnt das Radio ab, gibt es eine Meldung und die Anzeige folgt wieder dem Radio
+  put(text) {
+    this.cmd(text).catch((e) => {
+      this.log(e.message); if (!this.sock) return; this.readBack(/^display/.test(text) ? 'pan' : 'slice');
+      const now = Date.now(); if (now - (this.rejAt || 0) < 3000) return; this.rejAt = now;   // Regler senden viele Schritte
+      this.emit('reject', e.code ? `Das Radio lehnt die Einstellung ab: ${text} (Fehler 0x${e.code})` : `Das Radio hat die Einstellung nicht bestätigt: ${text}`);
+    });
+  }
+  // Der Flex meldet einen geänderten Wert nur den anderen Clients, der Absender bekommt nur die Quittung „R…|0|“.
+  // Deshalb wird der Wert mit der Quittung übernommen, als hätte ihn das Radio gemeldet. Slices und Panadapter werden kurz danach
+  // noch einmal abgefragt (wie AetherSDR), es gilt der Stand des Radios. Antennen zählen nur mit der Meldung des Radios (Antennensperre).
+  onAck(text) {
+    let m;
+    if ((m = /^slice set (\d+) (.+)$/.exec(text))) {
+      const i = +m[1], kvs = m[2].split(' ').filter(x => !/^(rxant|txant|active|rtty_mark|rtty_shift)=/.test(x));
+      if (this.state.slices.some(x => x.idx === i) && kvs.length) {
+        if (kvs.includes('tx=1')) for (const x of this.state.slices) if (x.idx !== i && x.tx) this.setSlice(x.idx, { tx: false });
+        this.onStatus('ACK', `slice ${i} ${kvs.join(' ')}`);
+      }
+      if (/ active=1\b/.test(text) && i !== this.splitIdx && this.state.activeSlice !== i && this.state.slices.some(x => x.idx === i)) this.set({ activeSlice: i });
+      return this.readBack('slice');
+    }
+    if ((m = /^filt (\d+) (-?\d+) (-?\d+)$/.exec(text))) { if (this.state.slices.some(x => x.idx === +m[1])) this.onStatus('ACK', `slice ${m[1]} filter_lo=${m[2]} filter_hi=${m[3]}`); return this.readBack('slice'); }
+    if ((m = /^transmit set (.+)$/.exec(text))) return this.onStatus('ACK', 'transmit ' + m[1]);
+    if ((m = /^cw (wpm|pitch|break_in|break_in_delay|iambic|mode|sidetone) (\d+)$/.exec(text))) return this.onStatus('ACK', `transmit ${{ wpm: 'speed', mode: 'iambic_mode' }[m[1]] || m[1]}=${m[2]}`);
+    if ((m = /^display pan set (0x[0-9a-f]+) ((?:rfgain|wnb|wnb_level|average|fps|min_dbm|max_dbm)=\S+)$/i.exec(text))) { this.onStatus('ACK', `display pan ${m[1]} ${m[2]}`); return this.readBack('pan'); }
+    if ((m = /^atu set (memories_enabled=[01])$/.exec(text))) return this.onStatus('ACK', 'atu ' + m[1]);
+  }
+  readBack(what) {
+    const r = this.rb || (this.rb = {}); clearTimeout(r[what]);
+    r[what] = setTimeout(() => { if (!this.sock) return; r[what + 'At'] = Date.now(); this.send(`sub ${what} all`); }, 300);
+  }
+  // Läuft gerade eine Abfrage? Dann kann eine Meldung älter sein als eine Bedienung in der Zwischenzeit
+  rbOpen(what) { return Date.now() - ((this.rb && this.rb[what + 'At']) || 0) < 1000; }
 
   onLine(line) {
     const c = line[0];
@@ -115,8 +149,8 @@ class FlexRadio extends RadioBase {
       const [seqS, code, ...rest] = line.slice(1).split('|');
       const p = this.pending.get(+seqS); if (!p) return;
       this.pending.delete(+seqS);
-      if (parseInt(code, 16) === 0) p.resolve(rest.join('|'));
-      else p.reject(new Error(`${p.text} → Fehler 0x${code} ${rest.join('|')}`));
+      if (parseInt(code, 16) === 0) { try { this.onAck(p.text); } catch (e) { this.log('Quittung: ' + e.message); } p.resolve(rest.join('|')); }
+      else p.reject(Object.assign(new Error(`${p.text} → Fehler 0x${code} ${rest.join('|')}`), { code }));
       return;
     }
     if (c === 'S') { const i = line.indexOf('|'); this.onStatus(line.slice(1, i), line.slice(i + 1)); return; }
@@ -206,7 +240,7 @@ class FlexRadio extends RadioBase {
       if (p.pan) meta.pan = hexId(p.pan);
       if (!this.ownSlice(idx)) { if (this.state.slices.some(x => x.idx === idx)) this.removeSlice(idx); return; }
       const patch = {};
-      if (p.RF_frequency) patch.freq = Math.round(parseFloat(p.RF_frequency) * 1e6);
+      if (p.RF_frequency && !(this.rbOpen('slice') && ((this.tuneAt || {})[idx] || 0) >= this.rb.sliceAt)) patch.freq = Math.round(parseFloat(p.RF_frequency) * 1e6);
       if (p.mode) patch.mode = p.mode;
       if (p.filter_lo !== undefined) patch.filterLo = +p.filter_lo;
       if (p.filter_hi !== undefined) patch.filterHi = +p.filter_hi;
@@ -225,7 +259,8 @@ class FlexRadio extends RadioBase {
       for (const k in NUM) if (p[k] !== undefined) patch[NUM[k]] = +p[k];
       const BOOL = { squelch: 'squelch', diversity: 'diversity', xit_on: 'xit', audio_mute: 'mute', wnb: 'wnb' };
       for (const k in BOOL) if (p[k] !== undefined) patch[BOOL[k]] = p[k] === '1';
-      this.setSlice(idx, patch);
+      const cur = this.state.slices.find(x => x.idx === idx);
+      if (!cur || Object.keys(patch).some(k => JSON.stringify(cur[k]) !== JSON.stringify(patch[k]))) this.setSlice(idx, patch);   // Abfrage ohne Neues: nichts verschicken
       this.updSplit();
       if (idx !== this.splitIdx && !(this.splitPending && !this.splitPending.includes(idx)) && this.state.activeSlice !== idx && (p.active === '1' || !this.state.slices.some(x => x.idx === this.state.activeSlice))) this.set({ activeSlice: idx });
     } else if (obj === 'display') {
@@ -233,6 +268,7 @@ class FlexRadio extends RadioBase {
       const pm = rest.match(/^pan\s+(0x[0-9a-f]+)\s?(.*)$/i); if (!pm) return;
       // Der Flex meldet den neuen Panadapter, bevor die Antwort mit seiner ID kommt -> alle Meldungen merken
       const id = hexId(pm[1]); const p = kv(pm[2]);
+      if (this.rbOpen('pan') && (this.panAt || 0) >= this.rb.panAt) { delete p.center; delete p.bandwidth; }
       this.panStatus[id] = { ...(this.panStatus[id] || {}), ...p };
       if (p.client_handle) { if (hexId(p.client_handle) === this.handle) this.ownPans.add(id); else this.ownPans.delete(id); }
       if (p.in_use === '0' || p.removed !== undefined) { this.ownPans.delete(id); delete this.panStatus[id]; }
@@ -243,8 +279,8 @@ class FlexRadio extends RadioBase {
       if (p.wnb !== undefined) px.wnb = p.wnb === '1';
       if (p.wnb_level !== undefined) px.wnbLevel = +p.wnb_level;
       if (p.average !== undefined) px.average = +p.average;
-      if (p.fps !== undefined) { px.fps = +p.fps; this.checkTempo(undefined, p.fps); }
-      if (Object.keys(px).length) this.set({ pan: { ...this.state.pan, ...px } });
+      if (p.fps !== undefined) { px.fps = +p.fps; if (fromHandle !== 'ACK') this.checkTempo(undefined, p.fps); }
+      if (Object.keys(px).some(k => (this.state.pan || {})[k] !== px[k])) this.set({ pan: { ...this.state.pan, ...px } });
     } else if (obj === 'meter') {
       for (const part of rest.split('#')) {
         const mm = part.match(/^(\d+)\.(\w+)=(.*)$/); if (!mm) continue;
@@ -322,7 +358,7 @@ class FlexRadio extends RadioBase {
         if (r === null) continue; idx = parseInt(r, 10); if (isNaN(idx)) continue;
       } else {
         this.send(`slice set ${idx} mode=${mode}`);
-        this.send(`slice tune ${idx} ${(w.freq / 1e6).toFixed(6)} autopan=0`);
+        this.tuned(idx); this.send(`slice tune ${idx} ${(w.freq / 1e6).toFixed(6)} autopan=0`);
         this.setSlice(idx, { freq: w.freq, mode });
       }
       if (w.filterLo !== undefined && w.filterHi !== undefined && w.filterHi > w.filterLo) this.send(`filt ${idx} ${Math.round(w.filterLo)} ${Math.round(w.filterHi)}`);
@@ -361,7 +397,7 @@ class FlexRadio extends RadioBase {
         this.log(`Panadapter: Breite ${(pan.bandwidth / 1000).toFixed(1)} kHz, Mitte ${(pan.center / 1e6).toFixed(4)} MHz` + (req && Math.abs(req - pan.bandwidth) > req * 0.02 ? ` (angefordert ${(req / 1000).toFixed(1)} kHz – das Radio hat angepasst)` : ''));
       }
     }
-    this.set({ pan });
+    if (JSON.stringify(pan) !== JSON.stringify(this.state.pan)) this.set({ pan });
   }
 
   onUdp(msg) {
@@ -552,30 +588,30 @@ class FlexRadio extends RadioBase {
     const TX = { tunePower: ['tunepower', 0, 100], micLevel: ['miclevel', 0, 100], procLevel: ['speech_processor_level', 0, 2], monGainSb: ['mon_gain_sb', 0, 100], monGainCw: ['mon_gain_cw', 0, 100], voxLevel: ['vox_level', 0, 100], voxDelay: ['vox_delay', 0, 100] };
     const TB = { proc: 'speech_processor_enable', mon: 'mon', vox: 'vox_enable' };
     const PN = { rfgain: ['rfgain', -20, 40], wnbLevel: ['wnb_level', 0, 100], minDbm: ['min_dbm', -180, 20], maxDbm: ['max_dbm', -170, 30], average: ['average', 0, 100], fps: ['fps', 1, 30] };
-    if (SL[key]) return this.send(`slice set ${i} ${SL[key][0]}=${n(SL[key][1], SL[key][2])}`);
-    if (SB[key]) return this.send(`slice set ${i} ${SB[key]}=${b}`);
+    if (SL[key]) return this.put(`slice set ${i} ${SL[key][0]}=${n(SL[key][1], SL[key][2])}`);
+    if (SB[key]) return this.put(`slice set ${i} ${SB[key]}=${b}`);
     if (key === 'rxant' || key === 'txant') {
       const list = (key === 'rxant' ? s && s.antList : s && (s.txAntList || s.antList)) || [];
       if (list.length && !list.includes(val)) throw new Error('Antenne unbekannt: ' + val);
-      return this.send(`slice set ${i} ${key}=${String(val).replace(/[^A-Za-z0-9_]/g, '')}`);
+      return this.put(`slice set ${i} ${key}=${String(val).replace(/[^A-Za-z0-9_]/g, '')}`);
     }
     if (key === 'tunePower') return this.setTxW('tunepower', n(0, 100));
-    if (TX[key]) return this.send(`transmit set ${TX[key][0]}=${n(TX[key][1], TX[key][2])}`);
-    if (TB[key]) return this.send(`transmit set ${TB[key]}=${b}`);
+    if (TX[key]) return this.put(`transmit set ${TX[key][0]}=${n(TX[key][1], TX[key][2])}`);
+    if (TB[key]) return this.put(`transmit set ${TB[key]}=${b}`);
     if (key === 'fps') this.fpsUser = n(1, 30);
-    if (PN[key]) return this.send(`display pan set ${P} ${PN[key][0]}=${n(PN[key][1], PN[key][2])}`);
-    if (key === 'wnb') return this.send(`display pan set ${P} wnb=${b}`);
+    if (PN[key]) return this.put(`display pan set ${P} ${PN[key][0]}=${n(PN[key][1], PN[key][2])}`);
+    if (key === 'wnb') return this.put(`display pan set ${P} wnb=${b}`);
     switch (key) {
-      case 'pitch': return this.send(`cw pitch ${n(100, 6000)}`);
-      case 'breakIn': return this.send(`cw break_in ${b}`);
-      case 'breakInDelay': return this.send(`cw break_in_delay ${n(0, 2000)}`);
-      case 'iambic': return this.send(`cw iambic ${b}`);
-      case 'iambicMode': return this.send(`cw mode ${val ? 1 : 0}`);
-      case 'sidetone': return this.send(`cw sidetone ${b}`);
-      case 'atuStart': return this.send('atu start');
-      case 'atuBypass': return this.send('atu bypass');
-      case 'atuMemories': return this.send(`atu set memories_enabled=${b}`);
-      case 'ampOperate': if (!this.ampHandle) throw new Error('Die PGXL ist nicht mit diesem Radio verknüpft – Operate/Standby geht nur über das Radio'); return this.send(`amplifier set ${this.ampHandle} operate=${b}`);
+      case 'pitch': return this.put(`cw pitch ${n(100, 6000)}`);
+      case 'breakIn': return this.put(`cw break_in ${b}`);
+      case 'breakInDelay': return this.put(`cw break_in_delay ${n(0, 2000)}`);
+      case 'iambic': return this.put(`cw iambic ${b}`);
+      case 'iambicMode': return this.put(`cw mode ${val ? 1 : 0}`);
+      case 'sidetone': return this.put(`cw sidetone ${b}`);
+      case 'atuStart': return this.put('atu start');
+      case 'atuBypass': return this.put('atu bypass');
+      case 'atuMemories': return this.put(`atu set memories_enabled=${b}`);
+      case 'ampOperate': if (!this.ampHandle) throw new Error('Die PGXL ist nicht mit diesem Radio verknüpft – Operate/Standby geht nur über das Radio'); return this.put(`amplifier set ${this.ampHandle} operate=${b}`);
     }
     throw new Error('Unbekannte Flex-Einstellung: ' + key);
   }
@@ -612,7 +648,7 @@ class FlexRadio extends RadioBase {
     this.splitIdx = undefined; this.updSplit();
     this.send(`slice remove ${i}`);
   }
-  tuneB(hz) { const i = this.splitIdx; if (i === undefined) return; this.send(`slice tune ${i} ${(hz / 1e6).toFixed(6)} autopan=0`); this.setSlice(i, { freq: Math.round(hz) }); }
+  tuneB(hz) { const i = this.splitIdx; if (i === undefined) return; this.tuned(i); this.send(`slice tune ${i} ${(hz / 1e6).toFixed(6)} autopan=0`); this.setSlice(i, { freq: Math.round(hz) }); }
   setModeB(m) { if (this.splitIdx !== undefined) this.setMode(m, this.splitIdx); }
   swapAB() { const a = this.active(), b = this.state.slices.find(x => x.idx === this.splitIdx); if (!a || !b || a === b) return; const f = a.freq; this.tune(b.freq, a.idx); this.tuneB(f); }
 
@@ -651,11 +687,12 @@ class FlexRadio extends RadioBase {
 
 
   sl(slice) { return slice ?? this.state.activeSlice; }
+  tuned(i) { (this.tuneAt = this.tuneAt || {})[i] = Date.now(); if (this.rbOpen('slice') || (this.rb && this.rb.sliceMore)) { clearTimeout(this.rb.sliceMore); this.rb.sliceMore = setTimeout(() => { this.rb.sliceMore = null; this.readBack('slice'); }, 700); } }
   tune(hz, slice) {
-    const i = this.sl(slice); this.send(`slice tune ${i} ${(hz / 1e6).toFixed(6)} autopan=1`);
+    const i = this.sl(slice); this.tuned(i); this.send(`slice tune ${i} ${(hz / 1e6).toFixed(6)} autopan=1`);
     if (this.state.slices.some(x => x.idx === i)) this.setSlice(i, { freq: Math.round(hz) });
   }
-  setMode(mode, slice) { if (!MODES.includes(mode)) return; const i = this.sl(slice); this.send(`slice set ${i} mode=${mode}`); if (this.state.slices.some(x => x.idx === i)) this.setSlice(i, { mode }); }
+  setMode(mode, slice) { if (!MODES.includes(mode)) return; const i = this.sl(slice); this.put(`slice set ${i} mode=${mode}`); if (this.state.slices.some(x => x.idx === i)) this.setSlice(i, { mode }); }
   setFilterWidth(w, slice) {
     const s = this.state.slices.find(x => x.idx === this.sl(slice)); if (!s) return;
     let lo, hi;
@@ -666,21 +703,21 @@ class FlexRadio extends RadioBase {
       case 'DIGU': lo = 0; hi = w; break;
       default: lo = 100; hi = w + 100;
     }
-    this.send(`filt ${s.idx} ${Math.round(lo)} ${Math.round(hi)}`);
+    this.put(`filt ${s.idx} ${Math.round(lo)} ${Math.round(hi)}`);
   }
   rttyTones(mark, shift, slice) { this.send(`slice set ${this.sl(slice)} rtty_mark=${mark} rtty_shift=${shift}`); }
-  setFilter(lo, hi, slice) { this.send(`filt ${this.sl(slice)} ${Math.round(lo)} ${Math.round(hi)}`); }
+  setFilter(lo, hi, slice) { this.put(`filt ${this.sl(slice)} ${Math.round(lo)} ${Math.round(hi)}`); }
   setOption(key, val, slice) {
     const i = this.sl(slice);
     const b = v => (v ? 1 : 0);
     switch (key) {
-      case 'nb': case 'nr': case 'anf': case 'apf': return this.send(`slice set ${i} ${key}=${b(val)}`);
-      case 'agc': if (['off', 'slow', 'med', 'fast'].includes(val)) this.send(`slice set ${i} agc_mode=${val}`); return;
-      case 'rit': return this.send(`slice set ${i} rit_on=${b(val)}`);
-      case 'ritFreq': return this.send(`slice set ${i} rit_freq=${Math.round(+val)}`);
-      case 'audio': return this.send(`slice set ${i} audio_level=${Math.max(0, Math.min(100, Math.round(+val)))}`);
-      case 'rfgain': return this.send(`display pan set 0x${this.panId.toString(16)} rfgain=${Math.round(+val)}`);
-      case 'txSlice': return this.send(`slice set ${i} tx=1`);
+      case 'nb': case 'nr': case 'anf': case 'apf': return this.put(`slice set ${i} ${key}=${b(val)}`);
+      case 'agc': if (['off', 'slow', 'med', 'fast'].includes(val)) this.put(`slice set ${i} agc_mode=${val}`); return;
+      case 'rit': return this.put(`slice set ${i} rit_on=${b(val)}`);
+      case 'ritFreq': return this.put(`slice set ${i} rit_freq=${Math.round(+val)}`);
+      case 'audio': return this.put(`slice set ${i} audio_level=${Math.max(0, Math.min(100, Math.round(+val)))}`);
+      case 'rfgain': return this.put(`display pan set 0x${this.panId.toString(16)} rfgain=${Math.round(+val)}`);
+      case 'txSlice': return this.put(`slice set ${i} tx=1`);
     }
   }
   // Panadapter verschieben/zoomen. Wie AetherSDR wird die angeforderte Lage sofort für die Anzeige übernommen
@@ -695,7 +732,7 @@ class FlexRadio extends RadioBase {
     if (!parts.length) return;
     this.panReq = { center: center ? Math.round(center) : 0, bandwidth: bandwidth || 0 };
     const next = { ...before }; if (center) next.center = Math.round(center); if (bandwidth) next.bandwidth = bandwidth;
-    this.panSettle = Date.now() + 300;
+    this.panSettle = Date.now() + 300; this.panAt = Date.now(); if (this.rbOpen('pan')) { clearTimeout(this.rb.panMore); this.rb.panMore = setTimeout(() => this.readBack('pan'), 700); }
     this.set({ pan: next });
     this.cmd(`display pan set 0x${this.panId.toString(16)} ${parts.join(' ')}`).catch((e) => {
       // abgelehnt: Anzeige auf den vorherigen Stand zurück
@@ -742,7 +779,7 @@ class FlexRadio extends RadioBase {
 
   cwSend(text) { const t = String(text).toUpperCase().replace(/"/g, '').replace(/ /g, '\x7f'); if (t) this.send(`cwx send "${t}"`); }
   cwStop() { this.send('cwx clear'); }
-  cwSpeed(wpm) { this.send(`cw wpm ${Math.max(5, Math.min(60, Math.round(wpm)))}`); }
+  cwSpeed(wpm) { this.put(`cw wpm ${Math.max(5, Math.min(60, Math.round(wpm)))}`); }
   setPower(w) { this.setTxW('rfpower', Math.max(0, Math.min(100, Math.round(w)))); }
   // Leistung setzen: Die Quittung (R…|0) gilt als Bestätigung, falls das Radio den Wert dem Absender nicht noch einmal meldet
   setTxW(key, v) {

@@ -296,6 +296,8 @@ const AuLvl = {
     $('#auTxW').textContent = on('tx') ? t('auClipSl') : '';
   }
 };
+document.addEventListener('pointerdown', (e) => { S.press = !!(e.target.closest && e.target.closest('#p-flex button, #dspBtns button, #agcBtns button')); }, true);
+for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => { if (S.press) setTimeout(() => { S.press = false; if (S.pressPend) { S.pressPend = false; renderRadio(); renderFlex(); } }, 0); }, true);
 function renderRadio() {
   if (bandName(curHz()) !== S.antBand && S.rotors && S.rotors.size) setTimeout(renderRotor, 0);
   const r = S.radio, a = act();
@@ -332,11 +334,13 @@ function renderRadio() {
   }
   fs.closest('label').classList.toggle('hidden', !fl.length && !bw);
   // DSP
+  if (S.press) S.pressPend = true; else {   // nicht zwischen Drücken und Loslassen neu zeichnen, sonst geht der Klick verloren
   const db = $('#dspBtns'); db.innerHTML = '';
   for (const k of ['nb', 'nr', 'anf', 'apf']) if (r.options.includes(k)) db.append(h('button', { class: 'btn small tog' + (a[k] ? ' on' : ''), onclick: () => radioCmd({ cmd: 'option', key: k, val: !a[k] }) }, k.toUpperCase()));
   $('#agcRow').classList.toggle('hidden', !r.options.includes('agc'));
   const ab = $('#agcBtns'); ab.innerHTML = '';
   for (const g of (r.agcModes || ['off', 'slow', 'med', 'fast'])) ab.append(h('button', { class: 'btn small' + (a.agc === g ? ' on' : ''), onclick: () => radioCmd({ cmd: 'option', key: 'agc', val: g }) }, g));
+  }
   $('#ritRow').classList.toggle('hidden', !r.options.includes('rit'));
   $('#ritBtn').classList.toggle('on', !!a.rit);
   const hasRitF = a.ritFreq !== undefined; $('#ritSl').classList.toggle('hidden', !hasRitF); $('#ritVal').textContent = hasRitF ? (a.ritFreq > 0 ? '+' : '') + a.ritFreq + ' Hz' : '';
@@ -1609,7 +1613,7 @@ function initLog() {
 let logBusy = false, esmCall = '';   // esmCall = zuletzt mit F5 + F2 gesendetes Rufzeichen dieses QSOs
 async function logQso() {
   const a = act(); if (!a || logBusy) return false; logBusy = true;
-  const cw = $('#qMode').value !== 'SSB' && $('#qMode').value !== 'AM' && $('#qMode').value !== 'FM';
+  const cw = !/^(SSB|AM|FM|FREEDV)$/.test($('#qMode').value);   // RADE (FREEDV) ist Sprache: 59
   const body = { call: $('#qCall').value.trim(), freq: RT.active() ? RT.markHz(a.freq) : a.freq, mode: $('#qMode').value, qth: $('#qQth').value, rstS: $('#qRstS').value || (cw ? '599' : '59'), rstR: $('#qRstR').value || (cw ? '599' : '59'), name: $('#qName').value, grid: $('#qGrid').value, comment: $('#qComment').value, stx: $('#contestMode').checked ? $('#qStx').value : '', srx: $('#contestMode').checked ? $('#qSrx').value : '' };
   try { await api('/api/log', { method: 'POST', body }); toast(`${body.call} ✓`); clearQso(); return true; } catch (err) { toast(err.message, 'error'); return false; } finally { logBusy = false; }
 }

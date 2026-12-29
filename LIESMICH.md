@@ -481,5 +481,13 @@ Das Gateway fragt alle 5 Minuten selbst einen NTP-Server ab (Einstellungen → S
   - Wirkt auf die Sprache aus dem Browser und den Sprachspeicher, nicht auf FT8, RTTY, RADE, den Prüfton und den Ton aus Link oder Maestro.
   - Die Begrenzung kommt nach dem Equalizer, die Spitzen bleiben auf der Höhe des Prüftons. Den Equalizer im Radio ausschalten, sonst wirken beide.
 
+## Neu in 1.9.51
+- **Flex: Rückmeldung der Bedienelemente.** AGC, NB, NR, ANF, APF, WNB, Squelch, RIT/XIT, Filterbreite, Preamp, PROC, MON, VOX, die CW- und die Panadapter-Einstellungen zeigten den neuen Wert nicht an, obwohl das Radio ihn übernommen hatte. Ein/Aus-Knöpfe ließen sich deshalb nicht wieder ausschalten. Der Flex meldet eine Änderung nur den anderen Programmen, nicht dem, das sie gesendet hat.
+  - ML-Remote übernimmt den Wert jetzt, sobald das Radio den Befehl bestätigt, und fragt Slices und Panadapter kurz danach noch einmal ab. Es gilt der Stand des Radios.
+  - Lehnt das Radio eine Einstellung ab, kommt eine Meldung.
+  - Split und „letzter Stand“ verwenden damit auch das zuletzt gewählte Filter.
+- Knöpfe im Reiter Flex sowie AGC, NB, NR, ANF und APF: Ein Klick geht nicht mehr verloren, wenn in diesem Moment eine Meldung vom Radio kommt.
+- RADE: Bleibt ein RST-Feld leer, wird beim Loggen 59 eingetragen (vorher 599).
+
 ## Lizenz
 ML-Remote steht unter der GNU General Public License, Version 3. Quelltext: https://github.com/DD2ML/ML-Remote. Lizenztext und Hinweise zu verwendeten Komponenten liegen im Ordner `app` (`LICENSE`, `THIRD-PARTY-NOTICES.md`).

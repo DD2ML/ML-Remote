@@ -36,6 +36,7 @@ function renderFlex() {
   $('#tabFlex').classList.toggle('hidden', !(r.caps && r.caps.flex));
   if (!(r.caps && r.caps.flex) || S.tab !== 'flex') return;
   if (FX.busy || (document.activeElement && box.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON' && document.activeElement.tagName !== 'SUMMARY')) { FX.pend = true; return; }
+  if (S.press) { S.pressPend = true; return; }   // nicht zwischen Drücken und Loslassen neu zeichnen, sonst geht der Klick verloren
   const a = act() || {}, fx = r.flex || {}, tx = fx.tx || {}, pan = r.pan || {}, mx = r.mx || {};
   const i = a.idx, sc = (k) => (v) => fxCmd(k, v, i);
   const L = (de, en) => (LANG === 'de' ? de : en);

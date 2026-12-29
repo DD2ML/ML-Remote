@@ -63,6 +63,7 @@ class Rig {
     r.on('audio', (f) => this.onRadioAudio(this.rade.on_ ? this.rade.mix(f) : f));
     r.on('log', (m) => this.log(m));
     r.on('ampip', () => this.syncAmp());
+    r.on('reject', (text) => this.broadcast({ t: 'notice', level: 'warn', text: `${this.dev.name}: ${text}` }));
     this.initAudioLevels(r);
     r.start().catch((e) => this.log('Start: ' + e.message));
     this.startAmp();
