@@ -4,8 +4,8 @@
 
 const BLOCKS = ['top', 'amp', 'spec', 'ftx', 'ctl', 'rot'];
 const BLOCK_NAMES = {
-  de: { top: 'Frequenz & Leistung', amp: 'Endstufe (PGXL / OM2500A)', spec: 'Spektrum', ftx: 'FT8 / FT4 / RTTY', ctl: 'Bedienung', rot: 'Rotoren & Stacks' },
-  en: { top: 'Frequency & power', amp: 'Amplifier (PGXL / OM2500A)', spec: 'Spectrum', ftx: 'FT8 / FT4 / RTTY', ctl: 'Controls', rot: 'Rotators & stacks' }
+  de: { top: 'Frequenz & Leistung', amp: 'Endstufe (PGXL / OM2500A)', spec: 'Spektrum', ftx: 'FT8 / FT4 / FT2 / RTTY', ctl: 'Bedienung', rot: 'Rotoren & Stacks' },
+  en: { top: 'Frequency & power', amp: 'Amplifier (PGXL / OM2500A)', spec: 'Spectrum', ftx: 'FT8 / FT4 / FT2 / RTTY', ctl: 'Controls', rot: 'Rotators & stacks' }
 };
 const PRESETS = {
   standard: { name: { de: 'Standard', en: 'Standard' }, order: ['top', 'amp', 'spec', 'ftx', 'ctl', 'rot'], hidden: [], specH: 230, split: 62, font: 100 },

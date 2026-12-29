@@ -115,7 +115,7 @@ h3:first-child { margin-top: 0; }
 .haltbtn { border-color: var(--bad); color: var(--bad); }
 .ftxopts { gap: 8px 12px; } .ftxopts .lvl { display: inline-flex; align-items: center; gap: 6px; } .ftxopts .lvl input { width: 100px; }
 /* Größen ziehen */
-.specarea { display: flex; flex-direction: column; height: 230px; min-height: 80px; }
+.specarea { position: relative; display: flex; flex-direction: column; height: 230px; min-height: 80px; }
 .hresize { height: 10px; margin: 2px -6px -6px; cursor: ns-resize; touch-action: none; background: linear-gradient(var(--line), var(--line)) center / 46px 3px no-repeat; border-radius: 0 0 var(--r) var(--r); }
 .vresize { flex: 0 0 8px; margin: 0 -9px; cursor: ew-resize; touch-action: none; background: linear-gradient(var(--line), var(--line)) center / 3px 46px no-repeat; align-self: stretch; }
 .hresize:hover, .vresize:hover, .hresize.drag, .vresize.drag { background-color: #1f6feb33; }
@@ -146,6 +146,10 @@ body.editing #b-amp.noamp::after { content: 'PGXL / OM2500A – keine Daten'; co
 .spectrum { display: flex; flex-direction: column; padding: 6px; position: relative; }
 .spechead { display: flex; gap: 6px; align-items: center; padding: 0 4px 4px; }
 #pan { width: 100%; height: 38%; display: block; cursor: crosshair; touch-action: none; background: #070a0e; border-radius: 6px 6px 0 0; }
+#ftLayer { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; flex-direction: column; border-radius: 0 0 6px 6px; overflow: hidden; }
+#ftLayer.hidden { display: none; }
+#ftScale { width: 100%; height: 46px; flex: none; display: block; }
+#ftWf { width: 100%; flex: 1; min-height: 0; display: block; cursor: crosshair; touch-action: manipulation; background: #000; }
 #wf { width: 100%; flex: 1; min-height: 30px; display: block; cursor: crosshair; touch-action: none; image-rendering: auto; border-radius: 0 0 6px 6px; background: #000; }
 .bands { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
 .bands .btn { flex: 1; justify-content: center; min-width: 52px; font-family: var(--mono); }
@@ -414,3 +418,4 @@ details summary { cursor: pointer; margin: 4px 0; }
 /* Equalizer */
 .eq summary { cursor: pointer; } .eq summary b { color: var(--mut); font-weight: 400; } .eq > * { margin-bottom: 6px; } .eq label { display: flex; align-items: center; gap: 6px; }
 .eqrow { flex-wrap: nowrap; } .eqrow span:first-child { width: 56px; } .eqrow input { flex: 1; min-width: 60px; } .eqrow span:last-child { width: 52px; text-align: right; }
+@media (max-width: 700px) { .ftxtop { flex-wrap: wrap; } }

@@ -26,7 +26,7 @@ function logMode(m) {
 function adifMode(q) {
   const m = String(q.mode || '').toUpperCase();
   if (m === 'SSB' || m === 'USB' || m === 'LSB') return { mode: 'SSB', sub: m === 'SSB' ? (q.freq && q.freq < 10e6 ? 'LSB' : 'USB') : m };
-  if (m === 'FT4') return { mode: 'MFSK', sub: 'FT4' };
+  if (m === 'FT4' || m === 'FT2') return { mode: 'MFSK', sub: m };
   if (m === 'FREEDV') return { mode: 'DIGITALVOICE', sub: 'FREEDV' };   // RADE
   if (m === 'PSK31') return { mode: 'PSK', sub: 'PSK31' };
   return { mode: logMode(m), sub: '' };

@@ -1,9 +1,9 @@
-// mlr-ftx: FT8/FT4-Dekoder und -Generator für ML-Remote.
+// mlr-ftx: FT8/FT4/FT2-Dekoder und -Generator für ML-Remote.
 // Basiert auf ft8_lib von Kārlis Goba (MIT-Lizenz, siehe LICENSE-ft8_lib.txt).
 //
 // Protokoll über stdin/stdout (ein Prozess bleibt offen, die Rufzeichen-Hashtabelle bleibt erhalten):
-//   D ft8|ft4 <n> [durchgänge, Standard 3]\n  + n float32 (little endian, 12 kHz)   -> "M <snr> <dt> <freq> <text>\n" ... "E <anzahl>\n"
-//   G ft8|ft4 <freq> <text>\n                              -> "S <n>\n" + n float32  oder "X <fehler>\n"
+//   D ft8|ft4|ft2 <n> [durchgänge, Standard 3]\n  + n float32 (little endian, 12 kHz)   -> "M <snr> <dt> <freq> <text>\n" ... "E <anzahl>\n"
+//   G ft8|ft4|ft2 <freq> <text>\n                              -> "S <n>\n" + n float32  oder "X <fehler>\n"
 //   Q\n                                                     -> Ende
 #include <stdlib.h>
 #include <string.h>
@@ -23,6 +23,12 @@
 #include <common/monitor.h>
 
 #define SAMPLE_RATE 12000
+// FT2 (Decodium, IU8LMC): Aufbau und Kodierung wie FT4, Symbole halb so lang (24 ms, 41,667 Bd), Zeitschlitz 3,75 s
+#define FT2_SYMBOL_PERIOD (0.024f)
+#define FT2_SLOT_TIME (3.75f)
+enum { M_FT8, M_FT4, M_FT2 };
+static int mode_of(const char* m) { return !strcmp(m, "ft4") ? M_FT4 : !strcmp(m, "ft2") ? M_FT2 : M_FT8; }
+static float period_of(int mode) { return mode == M_FT8 ? FT8_SYMBOL_PERIOD : mode == M_FT4 ? FT4_SYMBOL_PERIOD : FT2_SYMBOL_PERIOD; }
 static const int kMin_score = 10;
 static const int kMax_candidates = 140;
 static const int kLDPC_iterations = 25;
@@ -73,8 +79,9 @@ static float noise_db(const ftx_waterfall_t* wf)
     for (int v = 0; v < 256; ++v) { acc += hist[v]; if (acc >= half) return v * 0.5f - 120.0f; }
     return -120.0f;
 }
-static float estimate_snr(const ftx_waterfall_t* wf, const ftx_candidate_t* c, float noise, bool ft4)
+static float estimate_snr(const ftx_waterfall_t* wf, const ftx_candidate_t* c, float noise, int mode)
 {
+    bool ft4 = mode != M_FT8;
     int ntones = ft4 ? 4 : 8, nsym = ft4 ? 103 : 79;
     double sum = 0; int cnt = 0;
     for (int k = 0; k < nsym; ++k) {
@@ -88,7 +95,7 @@ static float estimate_snr(const ftx_waterfall_t* wf, const ftx_candidate_t* c, f
     if (!cnt) return -30;
     double sig = 10.0 * log10(sum / cnt);
     // Leistung je Bin (6,25 bzw. 20,8 Hz) relativ zum Rauschen je Bin, umgerechnet auf 2500 Hz
-    double bw = ft4 ? 1.0 / FT4_SYMBOL_PERIOD : 1.0 / FT8_SYMBOL_PERIOD;
+    double bw = 1.0 / period_of(mode);
     double snr = sig - noise - 10.0 * log10(2500.0 / bw);
     // Das Maximum über mehrere Bins hebt reines Rauschen etwas an
     if (snr < -28) snr = -28;
@@ -148,11 +155,12 @@ static void synth_gfsk(const uint8_t* symbols, int n_sym, float f0, float bt, fl
 //    neu erzeugte Aussendung am besten passt (nicht kohärent über Abschnitte, robust gegen Drift).
 // 3. In voller Rate die komplexe Amplitude gleitend (Fenster ±1 Symbol) schätzen und abziehen.
 #define BB_RATE 500
-static void subtract_signal(float* x, int n, bool ft4, const uint8_t* payload, float f_est, float t_est)
+static void subtract_signal(float* x, int n, int mode, const uint8_t* payload, float f_est, float t_est)
 {
+    bool ft4 = mode != M_FT8;
     uint8_t tones[FT4_NN]; int nt = ft4 ? FT4_NN : FT8_NN;
     if (ft4) ft4_encode(payload, tones); else ft8_encode(payload, tones);
-    float period = ft4 ? FT4_SYMBOL_PERIOD : FT8_SYMBOL_PERIOD, bt = ft4 ? FT4_SYMBOL_BT : FT8_SYMBOL_BT;
+    float period = period_of(mode), bt = ft4 ? FT4_SYMBOL_BT : FT8_SYMBOL_BT;
     int ntone = ft4 ? 4 : 8; double spacing = 1.0 / period;
     double fc = f_est + (ntone - 1) * spacing / 2;
     int D = SAMPLE_RATE / BB_RATE;
@@ -174,7 +182,7 @@ static void subtract_signal(float* x, int n, bool ft4, const uint8_t* payload, f
     double* rr0 = (double*)malloc(sizeof(double) * nw_b); double* ri0 = (double*)malloc(sizeof(double) * nw_b);
     double* rr = (double*)malloc(sizeof(double) * nw_b); double* ri = (double*)malloc(sizeof(double) * nw_b);
     for (int k = 0; k < nw_b; ++k) { rr0[k] = cos(ph_b[k]) * env_b[k]; ri0[k] = sin(ph_b[k]) * env_b[k]; }
-    const double DT0 = ft4 ? 0.05 : 0.14;           // Zeitlage des Dekoders gegenüber dem Signalbeginn
+    const double DT0 = mode == M_FT2 ? 0.025 : ft4 ? 0.05 : 0.14;           // Zeitlage des Dekoders gegenüber dem Signalbeginn
     int s0 = (int)lround((t_est - DT0) * BB_RATE), srange = (int)(0.1 * BB_RATE);
     int seg = nsp_b * 8;
     double best = -1, best_df = 0; int best_s = s0;
@@ -214,8 +222,9 @@ static void subtract_signal(float* x, int n, bool ft4, const uint8_t* payload, f
     free(ph); free(env); free(cre); free(cim); free(ce);
 }
 
-static void do_decode(bool ft4, int n, int passes)
+static void do_decode(int mode, int n, int passes)
 {
+    bool ft4 = mode != M_FT8;
     float* signal = (float*)malloc(sizeof(float) * (n > 0 ? n : 1));
     if (!signal || read_full(signal, sizeof(float) * n) < 0) { printf("E 0\n"); fflush(stdout); free(signal); return; }
     ftx_message_t decoded[MAX_DECODED]; ftx_message_t* table[MAX_DECODED];
@@ -223,8 +232,10 @@ static void do_decode(bool ft4, int n, int passes)
     int count = 0;
     for (int pass = 0; pass < passes; ++pass) {
         monitor_t mon;
-        monitor_config_t cfg = { .f_min = 100, .f_max = 3200, .sample_rate = SAMPLE_RATE, .time_osr = 2, .freq_osr = 2,
-                                 .protocol = ft4 ? FTX_PROTOCOL_FT4 : FTX_PROTOCOL_FT8 };
+    ftx_time_offset_max = mode == M_FT2 ? 50 : 20;
+        monitor_config_t cfg = { .f_min = 100, .f_max = 3200, .sample_rate = SAMPLE_RATE, .time_osr = 2, .freq_osr = mode == M_FT2 ? 4 : 2, .window_blocks = mode == M_FT2 ? 2 : 0,
+                                 .protocol = ft4 ? FTX_PROTOCOL_FT4 : FTX_PROTOCOL_FT8,
+                                 .symbol_period = mode == M_FT2 ? FT2_SYMBOL_PERIOD : 0, .slot_time = mode == M_FT2 ? FT2_SLOT_TIME : 0 };
         monitor_init(&mon, &cfg);
         for (int pos = 0; pos + mon.block_size <= n; pos += mon.block_size) monitor_process(&mon, signal + pos);
         const ftx_waterfall_t* wf = &mon.wf;
@@ -248,25 +259,26 @@ static void do_decode(bool ft4, int n, int passes)
             memcpy(sub_payload[nsub], msg.payload, FTX_PAYLOAD_LENGTH_BYTES); sub_f[nsub] = freq; sub_t[nsub] = t; nsub++;
             char text[FTX_MAX_MESSAGE_LENGTH]; ftx_message_offsets_t off;
             if (ftx_message_decode(&msg, &hash_if, text, &off) != FTX_MESSAGE_RC_OK) continue;
-            printf("M %.0f %.2f %.0f %s\n", estimate_snr(wf, c, noise, ft4), t, freq, text);
+            printf("M %.0f %.2f %.0f %s\n", estimate_snr(wf, c, noise, mode), t, freq, text);
         }
         monitor_free(&mon);
         if (!nsub || pass == passes - 1) break;
-        for (int k = 0; k < nsub; ++k) subtract_signal(signal, n, ft4, sub_payload[k], sub_f[k], sub_t[k]);
+        for (int k = 0; k < nsub; ++k) subtract_signal(signal, n, mode, sub_payload[k], sub_f[k], sub_t[k]);
     }
     free(signal);
     printf("E %d\n", count); fflush(stdout);
     ht_cleanup(10);
 }
 
-static void do_generate(bool ft4, float freq, const char* text)
+static void do_generate(int mode, float freq, const char* text)
 {
+    bool ft4 = mode != M_FT8;
     ftx_message_t msg;
     ftx_message_rc_t rc = ftx_message_encode(&msg, &hash_if, text);
     if (rc != FTX_MESSAGE_RC_OK) { printf("X %d\n", (int)rc); fflush(stdout); return; }
     int nt = ft4 ? FT4_NN : FT8_NN; uint8_t tones[FT4_NN];
     if (ft4) ft4_encode(msg.payload, tones); else ft8_encode(msg.payload, tones);
-    float period = ft4 ? FT4_SYMBOL_PERIOD : FT8_SYMBOL_PERIOD, bt = ft4 ? FT4_SYMBOL_BT : FT8_SYMBOL_BT;
+    float period = period_of(mode), bt = ft4 ? FT4_SYMBOL_BT : FT8_SYMBOL_BT;
     int n = (int)(0.5f + nt * period * SAMPLE_RATE);
     float* sig = (float*)malloc(sizeof(float) * n);
     synth_gfsk(tones, nt, freq, bt, period, SAMPLE_RATE, sig);
@@ -288,10 +300,10 @@ int main(void)
         if (ch == EOF) break;
         line[len] = 0;
         if (line[0] == 'Q') break;
-        if (line[0] == 'D') { char m[8]; int n = 0, passes = 3; if (sscanf(line + 2, "%7s %d %d", m, &n, &passes) >= 2 && n > 0 && n <= 12000 * 20) do_decode(!strcmp(m, "ft4"), n, passes < 1 ? 1 : passes > 4 ? 4 : passes); else { printf("E 0\n"); fflush(stdout); } }
+        if (line[0] == 'D') { char m[8]; int n = 0, passes = 3; if (sscanf(line + 2, "%7s %d %d", m, &n, &passes) >= 2 && n > 0 && n <= 12000 * 20) do_decode(mode_of(m), n, passes < 1 ? 1 : passes > 4 ? 4 : passes); else { printf("E 0\n"); fflush(stdout); } }
         else if (line[0] == 'G') {
             char m[8]; float f = 0; int off = 0;
-            if (sscanf(line + 2, "%7s %f %n", m, &f, &off) >= 2 && off > 0) do_generate(!strcmp(m, "ft4"), f, line + 2 + off);
+            if (sscanf(line + 2, "%7s %f %n", m, &f, &off) >= 2 && off > 0) do_generate(mode_of(m), f, line + 2 + off);
             else { printf("X -1\n"); fflush(stdout); }
         }
     }

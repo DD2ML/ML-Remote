@@ -18,6 +18,9 @@ typedef struct
     int time_osr;            ///< Number of time subdivisions
     int freq_osr;            ///< Number of frequency subdivisions
     ftx_protocol_t protocol; ///< Protocol: FT4 or FT8
+    float symbol_period;     ///< Symbol period in seconds, 0 = default of the protocol (ML-Remote: FT2 = FT4 with 24 ms)
+    float slot_time;         ///< Slot time in seconds, 0 = default of the protocol
+    int window_blocks;       ///< Analysis window in symbols, rest of the FFT zero-padded; 0 = whole FFT
 } monitor_config_t;
 
 /// FT4/FT8 monitor object that manages DSP processing of incoming audio data

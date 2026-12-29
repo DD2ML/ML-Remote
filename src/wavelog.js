@@ -96,7 +96,7 @@ function lookupMode(m) {
   m = String(m || '').toUpperCase();
   if (['USB', 'LSB', 'SSB'].includes(m)) return 'SSB';
   if (m.startsWith('CW')) return 'CW';
-  if (['AM', 'FM', 'RTTY', 'FT8', 'FT4', 'PSK31'].includes(m)) return m;
+  if (['AM', 'FM', 'RTTY', 'FT8', 'FT4', 'FT2', 'PSK31'].includes(m)) return m;
   if (m.startsWith('RTTY')) return 'RTTY';
   if (m === 'FREEDV') return 'DIGITALVOICE';
   return '';

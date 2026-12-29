@@ -16,7 +16,7 @@ const RANK = { listener: 0, operator: 1, admin: 2 };
 class Station {
   constructor(cfg) {
     this.cfg = cfg;
-    this.clients = new Set(); this.links = new (require('./link').LinkHub)(this);
+    this.clients = new Set(); this.links = new (require('./link').LinkHub)(this); this.bridges = new (require('./bridge').BridgeHub)(this);
     this.chat = [];
     this.logLines = [];
     this.rigs = new Map();                 // Radio-ID -> Rig
@@ -51,7 +51,7 @@ class Station {
   syncRigs() {
     const devs = this.cfg.radios || [];
     for (const [id, rig] of this.rigs) if (!devs.some(d => d.id === id)) {
-      rig.stopRadio('entfernt'); for (const c of rig.clients()) c.rigId = null; this.rigs.delete(id);
+      if (rig.bridge) rig.bridge.end('Gerät entfernt'); rig.stopRadio('entfernt'); for (const c of rig.clients()) c.rigId = null; this.rigs.delete(id);
     }
     for (const d of devs) {
       const rig = this.rigs.get(d.id);
@@ -70,11 +70,12 @@ class Station {
     s.on('message', (m, ri) => {
       const p = vita.parse(m); if (!p || p.pcc !== vita.PCC.DISCOVERY) return;
       const i = {}; for (const x of p.payload.toString('ascii').replace(/\0/g, '').matchAll(/(\w+)=(\S*)/g)) i[x[1]] = x[2];
+      if (/^2450-1213-6600-03[5-9]\d$/.test(i.serial || '')) return;   // Bridge von ML-Remote Link im selben Netz
       this.noteFlexVersion(i);
       const ip = i.ip || ri.address, list = (k) => String(i[k] || '').split(',').filter(Boolean);
       const e = { serial: i.serial || '', programs: list('gui_client_programs'), stations: list('gui_client_stations').map(x => x.replace(/_/g, ' ')), handles: list('gui_client_handles').map(x => parseInt(x, 16)) };
       const prev = this.flexSeen.get(ip), key = JSON.stringify(e);
-      this.flexSeen.set(ip, { ...e, ts: Date.now(), key });
+      this.flexSeen.set(ip, { ...e, ts: Date.now(), key, raw: p.payload.toString('ascii').replace(/\0/g, '').trim() });
       if (!prev || prev.key !== key) this.pushRadios();
     });
     s.on('error', (e) => this.log('Flex-Discovery: ' + e.message));
@@ -182,7 +183,7 @@ class Station {
       return { wkd: r.worked > 0, dupe: !!r.dupe, newCtry: !!r.newCountry, newBand: !!r.newBand && !r.newCountry };
     } catch { return null; }
   }
-  async stopAll() { this.ilk.stop(); await Promise.all([...this.rigs.values()].map(r => r.stopRadio('Gateway beendet'))); for (const e of this.pgxls.values()) e.pg.stop(); for (const e of this.oms.values()) e.amp.stop(); for (const a of (this.ags || new Map()).values()) a.stop(); }
+  async stopAll() { this.bridges.stop(); this.ilk.stop(); await Promise.all([...this.rigs.values()].map(r => r.stopRadio('Gateway beendet'))); for (const e of this.pgxls.values()) e.pg.stop(); for (const e of this.oms.values()) e.amp.stop(); for (const a of (this.ags || new Map()).values()) a.stop(); }
 
   startAux() {
     this.rotors = new Map();
@@ -377,7 +378,7 @@ class Station {
   }
   send(c, obj) { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(obj)); }
   broadcast(obj) { const s = JSON.stringify(obj); for (const c of this.clients) if (c.ws.readyState === 1) c.ws.send(s); }
-  refreshUser(name) { const u = auth.getUser(name); this.links.refresh(name, u); for (const c of [...this.clients]) if (c.user.name === name) { if (!u) c.ws.close(); else { c.user = u; this.send(c, { t: 'me', me: u }); } } for (const r of this.rigs.values()) r.pushState(); }
+  refreshUser(name) { const u = auth.getUser(name); this.links.refresh(name, u); this.bridges.refresh(name, u); for (const c of [...this.clients]) if (c.user.name === name) { if (!u) c.ws.close(); else { c.user = u; this.send(c, { t: 'me', me: u }); } } for (const r of this.rigs.values()) r.pushState(); }
   // ---------- Profile ----------
   // Rufzeichen/Locator nicht wechseln, solange der Benutzer sendet oder FT8/FT4 bedient
   profileBusy(name) {

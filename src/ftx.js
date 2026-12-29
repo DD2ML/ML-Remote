@@ -1,22 +1,26 @@
 'use strict';
-// FT8/FT4 im Gateway: Audio sammeln, je Zeitschlitz dekodieren (mlr-ftx, ft8_lib), QSO-Ablauf wie WSJT-X,
+// FT8/FT4/FT2 im Gateway: Audio sammeln, je Zeitschlitz dekodieren (mlr-ftx, ft8_lib), QSO-Ablauf wie WSJT-X,
 // Senden über das Radio (Flex: DAX-TX, sonst Soundkarte), Loggen ins Stationslog bzw. Wavelog des Operators.
 const path = require('path');
 const fs = require('fs');
 const { spawn } = require('child_process');
 const EventEmitter = require('events');
 const clock = require('./clock');
+const { FtWaterfall } = require('./ftwf');
 
 const RATE = 12000;
-const SLOT = { FT8: 15, FT4: 7.5 };
-const DT_CAL = { FT8: 0.64, FT4: 0.55 };          // Zeitlage des Dekoders für ein Signal bei +0,5 s
-const DECODE_AT = { FT8: 13.4, FT4: 5.3 };        // kurz nach Signalende dekodieren (Mehrfachdekodierung braucht ~1 s)
-const LATE_START = { FT8: 2.3, FT4: 0.8 };       // so spät darf eine Aussendung im Schlitz noch beginnen
+const SLOT = { FT8: 15, FT4: 7.5, FT2: 3.75 };
+const TONE_BW = { FT8: 50, FT4: 83, FT2: 167 };   // belegte Breite in Hz, für die Marken im Wasserfall
+const DT_CAL = { FT8: 0.64, FT4: 0.55, FT2: 0.53 };        // Zeitlage des Dekoders für ein Signal bei +0,5 s
+const DECODE_AT = { FT8: 13.4, FT4: 5.3, FT2: 3.2 };        // kurz nach Signalende dekodieren (Mehrfachdekodierung braucht ~1 s)
+const LATE_START = { FT8: 2.3, FT4: 0.8, FT2: 0.5 };       // so spät darf eine Aussendung im Schlitz noch beginnen
+const PREPARE = { FT8: 1.2, FT4: 1.2, FT2: 0.45 };  // Aussendung so lange vor Schlitzbeginn vorbereiten (FT2: erst nach dem Dekodieren)
 const TX_LEAD = 0.12;   // so weit wird das Sendeaudio vorausgeschickt (Flex-Puffer; zu viel kann überlaufen)
 // Übliche Arbeitsfrequenzen (Dial, Hz)
 const DIAL = {
   FT8: { '160m': 1840000, '80m': 3573000, '60m': 5357000, '40m': 7074000, '30m': 10136000, '20m': 14074000, '17m': 18100000, '15m': 21074000, '12m': 24915000, '10m': 28074000, '6m': 50313000, '2m': 144174000 },
-  FT4: { '80m': 3575500, '40m': 7047500, '30m': 10140000, '20m': 14080000, '17m': 18104000, '15m': 21140000, '12m': 24919000, '10m': 28180000, '6m': 50318000, '2m': 144170000 }
+  FT4: { '80m': 3575500, '40m': 7047500, '30m': 10140000, '20m': 14080000, '17m': 18104000, '15m': 21140000, '12m': 24919000, '10m': 28180000, '6m': 50318000, '2m': 144170000 },
+  FT2: { '160m': 1843000, '80m': 3578000, '60m': 5360000, '40m': 7052000, '30m': 10144000, '20m': 14084000, '17m': 18108000, '15m': 21144000, '12m': 24923000, '10m': 28184000, '6m': 50316000 }
 };
 
 const isCall = (s) => /^[A-Z0-9]{0,3}\/?[0-9]?[A-Z]{0,2}[0-9][A-Z0-9]*[A-Z](\/[A-Z0-9]+)?$/.test(s || '') && /\d/.test(s) && s.length >= 3 && s.length <= 13;
@@ -91,7 +95,7 @@ class Ftx extends EventEmitter {
 
   // ----- Status für den Browser -----
   status() {
-    return { t: 'ftx', on: this.on_, mode: this.mode, level: this.level, testing: !!this.testing, txFreq: this.txFreq, rxFreq: this.rxFreq, period: this.period, auto: this.auto,
+    return { t: 'ftx', on: this.on_, mode: this.mode, level: this.level, testing: !!this.testing, txFreq: this.txFreq, rxFreq: this.rxFreq, bw: TONE_BW[this.mode], slotLen: SLOT[this.mode], period: this.period, auto: this.auto,
       cqMode: !!this.cqMode, txEnabled: this.txEnabled, sending: this.sending, next: this.next, tries: this.tries, maxTries: this.maxTries,
       audio: this.audioInfo || null,
       qso: this.qso, user: this.ctl ? this.ctl.user.name : '', myCall: this.myCall(), myGrid: this.myGrid(), dial: DIAL[this.mode], dials: DIAL };
@@ -103,17 +107,20 @@ class Ftx extends EventEmitter {
 
   // ----- Ein/Aus -----
   async start(c, mode) {
-    this.mode = mode === 'FT4' ? 'FT4' : 'FT8';
+    this.mode = SLOT[mode] ? mode : 'FT8'; this.wf = new FtWaterfall(this.mode, (b) => this.st.sendFtWf && this.st.sendFtWf(b));
     if (this.st.rtty && this.st.rtty.on_) this.st.rtty.stop('FT8/FT4 gestartet'); if (this.st.rade) this.st.rade.stop('FT8/FT4 gestartet');
-    this.ctl = c; this.on_ = true; this.resetAudio();
-    try { this.codec.ensure(); } catch (e) { this.on_ = false; throw e; }
+    this.ctl = c; this.resetAudio();
+    this.codec.ensure();
     const r = this.st.radio;
     if (this.st.endSplit) await this.st.endSplit('in FT8/FT4 gibt es kein Split');
+    if (this.st.prefs) this.st.prefs.ftBefore();
+    this.on_ = true;
     if (this.st.applyDigMode) { try { this.st.applyDigMode(); } catch (e) { this.st.log('Digimode einstellen: ' + e.message); } }   // Nicht-Flex: Mode + 3 kHz
     if (this.st.dev && this.st.dev.type === 'flex') {   // Flex: DIGU einstellen, falls nicht schon gewählt
       const s = this.actSlice();
       if (s && s.mode !== 'DIGU' && r.setMode) { this.st.log(`FT8/FT4: Mode ${s.mode} → DIGU`); r.setMode('DIGU', s.idx); }
     }
+    if (this.st.prefs) this.st.prefs.ftOff();
     this.xitWarned = null; this.warnXit();
     this.useDax = false;
     if (r.ftxStart) this.useDax = await r.ftxStart().catch(() => false);
@@ -126,9 +133,9 @@ class Ftx extends EventEmitter {
   stop(reason) {
     if (!this.on_) return;
     this.haltTx(reason || 'FT8 aus');
-    clearInterval(this.tick); this.on_ = false; this.cqMode = false; this.callers = {}; this.qso = null; this.next = '';
+    clearInterval(this.tick); this.on_ = false; this.wf = null; this.cqMode = false; this.callers = {}; this.qso = null; this.next = '';
     try { this.st.radio.ftxStop && this.st.radio.ftxStop(); } catch {}
-    this.detach(); this.push();
+    this.detach(); this.push(); if (this.st.prefs) this.st.prefs.resumed();
   }
   // Audio vom (neu gestarteten) Radio abholen
   attach() {
@@ -153,6 +160,7 @@ class Ftx extends EventEmitter {
 
   // ----- Audio mit Zeitbezug sammeln -----
   feed(f32) {
+    if (this.wf) this.wf.push(f32, clock.now() - 50);
     this.lastAudio = Date.now(); let e = 0; for (let i = 0; i < f32.length; i += 4) e += f32[i] * f32[i]; this.eAcc = (this.eAcc || 0) + e; this.nAcc = (this.nAcc || 0) + Math.ceil(f32.length / 4);
     const now = clock.now() / 1000;
     this.chunks.push(f32); this.total += f32.length;
@@ -200,7 +208,7 @@ class Ftx extends EventEmitter {
     const nextIdx = (within <= 0.2 || (within < LATE_START[this.mode] && idx % 2 === this.period)) ? idx : idx + 1;
     if (this.txEnabled && !this.sending && this.next && nextIdx % 2 === this.period && this.txPrepared !== nextIdx) {
       const startAt = nextIdx * slot;
-      if (startAt - now < 1.2) { this.txPrepared = nextIdx; this.transmit(startAt).catch((e) => this.st.log('FT8 TX: ' + e.message)); }
+      if (startAt - now < PREPARE[this.mode]) { this.txPrepared = nextIdx; this.transmit(startAt).catch((e) => this.st.log('FT8 TX: ' + e.message)); }
     }
   }
 

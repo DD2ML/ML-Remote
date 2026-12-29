@@ -16,11 +16,11 @@ class K3S extends CatSerialRadio {
     this.state.agcModes = ['fast', 'slow'];
     this.state.caps = { pan: false, cw: true, slices: false, voiceTx: true };
     this.state.slices = [{ idx: 0, freq: 14000000, mode: 'USB', filterLo: 0, filterHi: 2700 }];
-    this.n = 0;
+    this.n = 0; this.usePanel('k3s'); this.want = {};
   }
   // Beim Senden: Leistung (Balkenanzeige BG, gilt bei Meter PWR) und SWR; TM = Meter-Art (0 SWR/RF, 1 CMP/ALC)
   // K31 = erweiterte K3-Antworten: S-Meter 0–21 mit S9 = 9 (ohne K31 nur 0–15 mit S9 = 6), NR/Notch in DS
-  pollCmds() { const n = this.n++; if (this.state.tx) return (n % 8 === 0) ? 'FA;TQ;BG;SW;TM;PC;' : 'FA;TQ;BG;SW;'; return (n % 8 === 0) ? 'K31;FA;MD;BW;SM;TQ;KS;PC;NB;NR;GT;RT;AG;RG;FB;IF;AN;AR;PA;RA;DS;IC;CW;MG;CP;VX;LK;TM;' : (n % 4 === 0) ? 'FA;MD;BW;SM;TQ;FB;IF;AN;AR;' : 'FA;MD;BW;SM;TQ;'; }
+  pollCmds() { const n = this.n++; if (this.state.tx) return (n % 8 === 0) ? 'FA;TQ;BG;SW;TM;PC;' : 'FA;TQ;BG;SW;'; return (n % 8 === 0) ? 'K31;FA;MD;BW;SM;TQ;KS;PC;NB;NR;GT;RT;AG;RG;FB;IF;AN;AR;PA;RA;DS;IC;CW;MG;CP;VX;LK;TM;' : (n % 8 === 6) ? 'FA;MD;BW;SM;TQ;SQ;NL;IS;XF;SD;' : (n % 4 === 0) ? 'FA;MD;BW;SM;TQ;FB;IF;AN;AR;' : 'FA;MD;BW;SM;TQ;'; }
   calPoll() { this.write('SMH;'); }
   unkeyCmd() { return 'RX;'; }
   openPort() { this.mLogDone = false; this.mLog = null; super.openPort(); }
@@ -51,7 +51,7 @@ class K3S extends CatSerialRadio {
     switch (c) {
       case 'FA': if (/^\d{11}$/.test(v) && !this.held('A')) this.upd({ freq: +v }); break;
       case 'MD': if (MODE_OUT[v]) this.upd({ mode: MODE_OUT[v] }); break;
-      case 'DT': if (/^\d$/.test(v) && this.rttyDt && this.dtPrev === undefined) this.dtPrev = +v; break;
+      case 'DT': if (this.quietDt && /^\d$/.test(v)) { this.quietDt = false; if (v < '2') this.write('VX0;ML000;VX;'); } if (/^\d$/.test(v) && this.rttyDt && this.dtPrev === undefined) this.dtPrev = +v; break;
       case 'BW': if (/^\d+$/.test(v)) { const bw = +v * 10; this.upd({ filterLo: 0, filterHi: bw }); } break;
       // SMH = feine S-Meter-Auflösung, nur beim Eichen abgefragt: S1 = 5, S9 = 40, S9+60 = 100
       case 'SM': if (/^H\d+$/.test(v)) { const h = +v.slice(1); if (this.calRun) this.calRun.fine.push(h <= 40 ? -73 + (h - 40) * 48 / 35 : -73 + (h - 40)); break; }
@@ -80,14 +80,19 @@ class K3S extends CatSerialRadio {
       case 'FB': if (/^\d{11}$/.test(v) && !this.held('B')) this.chg({ freqB: +v }); break;
       case 'IF': if (v.length >= 31) { const ro = parseInt(v.slice(16, 21), 10); this.chg({ split: v[30] === '1', ritOffset: isNaN(ro) ? 0 : ro, ritOn: v[21] === '1', xitOn: v[22] === '1' }); } break;
       // weitere Werte für die Flex-Emulation (wie ML-Control K3Cat)
-      case 'PA': this.chg({ pre: (parseInt(v, 10) || 0) > 0 }); break;
-      case 'RA': this.chg({ att: (parseInt(v, 10) || 0) > 0 }); break;
-      case 'DS': if (v.length >= 10) { const f = r.charCodeAt(11); this.chg({ nrOn: (f & 0x04) !== 0, notch: (f & 0x02) !== 0 }); } break;
-      case 'IC': if (v.length >= 5) this.chg({ qsk: (v.charCodeAt(2) & 0x40) !== 0 }); break;
-      case 'CW': if (/^\d+$/.test(v)) this.chg({ pitch: +v * 10 }); break;
-      case 'MG': if (/^\d+$/.test(v)) this.chg({ mic: +v }); break;
-      case 'CP': if (/^\d+$/.test(v)) this.chg({ cmp: +v }); break;
+      case 'PA': if (/^\d/.test(v)) this.xv({ pre: Math.min(2, +v[0]) }); this.chg({ pre: (parseInt(v, 10) || 0) > 0 }); break;
+      case 'RA': if (/^\d{2}/.test(v)) this.xv({ att: v === '01' ? 10 : +v.slice(0, 2) }); this.chg({ att: (parseInt(v, 10) || 0) > 0 }); break;
+      case 'DS': if (v.length >= 10) { const f = r.charCodeAt(11); this.chg({ nrOn: (f & 0x04) !== 0, notch: (f & 0x02) !== 0 }); if (f & 0x80) this.notchIn((f & 0x02) !== 0, (f & 0x01) !== 0, (f & 0x10) !== 0); } break;
+      case 'IC': if (v.length >= 5) { const q = (v.charCodeAt(2) & 0x40) !== 0; this.chg({ qsk: q }); this.xv({ qsk: q }); } break;
+      case 'CW': if (/^\d+$/.test(v)) { this.chg({ pitch: +v * 10 }); this.xv({ pitch: +v * 10 }); } break;
+      case 'MG': if (/^\d+$/.test(v)) { this.chg({ mic: +v }); this.xv({ mic: +v }); } break;
+      case 'CP': if (/^\d+$/.test(v)) { this.chg({ cmp: +v }); this.xv({ cmpL: +v }); } break;
       case 'VX': this.chg({ vox: v[0] === '1' }); break;
+      case 'SQ': if (/^\d{3}$/.test(v)) this.xv({ sql: +v }); break;
+      case 'NL': if (/^\d{4}$/.test(v)) this.xv({ nbDsp: +v.slice(0, 2), nbIf: +v.slice(2) }); break;
+      case 'IS': if (/^.\d{4}$/.test(v)) this.xv({ shift: +v.slice(1) }); break;
+      case 'XF': if (/^\d$/.test(v)) this.xv({ xfil: +v }); break;
+      case 'SD': if (/^\d+$/.test(v)) this.xv({ bkd: +v * 10 }); break;
       case 'LK': this.chg({ lock: v[0] === '1' }); break;
       case 'AN': if (v === '1' || v === '2') this.chg({ ant: 'ANT' + v }); break;
       case 'AR': if (v === '0' || v === '1') this.chg({ rxAnt: v === '1' }); break;
@@ -154,6 +159,34 @@ class K3S extends CatSerialRadio {
   setVox(on) { this.write(`VX${on ? 1 : 0};VX;`); }
   setLock(on) { this.write(`LK${on ? 1 : 0};LK;`); }
   sw(code) { if (code === 'SWT11' || code === 'SWT13') this.vfoFree(); this.write(code + ';'); }
+  // Notch: die Tasten am K3S schalten um. Deshalb wird erst der Stand gelesen (DS) und nur getastet, wenn er nicht stimmt
+  notchIn(any, man, atu) {
+    this.xv({ anotch: any && !man, mnotch: any && man, atu });
+    const w = this.want; this.want = {}; let c = '';
+    for (const k in w) if (w[k].t > Date.now() - 2000 && this.state.x[k] !== w[k].val) c += k === 'anotch' ? 'SWT32;' : 'SWH32;';
+    if (c) this.write(c + 'DS;');
+  }
+  xCmd(k, v) {
+    const p = (n, w) => String(Math.round(n)).padStart(w, '0'), x = this.state.x;
+    switch (k) {
+      case 'pre': return this.write(`PA${v};PA;`);
+      case 'att': return this.write(`RA${p(v, 2)};RA;`);
+      case 'sql': return this.write(`SQ${p(v, 3)};SQ;`);
+      case 'nbDsp': return this.write(`NL${p(v, 2)}${p(x.nbIf || 0, 2)};NL;`);
+      case 'nbIf': return this.write(`NL${p(x.nbDsp || 0, 2)}${p(v, 2)};NL;`);
+      case 'xfil': return this.write('SWT29;XF;BW;');
+      case 'shift': return this.write(`IS ${p(v, 4)};IS;`);
+      case 'anotch': case 'mnotch': this.want[k] = { val: v, t: Date.now() }; return this.write('DS;');
+      case 'mic': return this.setMic(v);
+      case 'cmpL': return this.setCmp(v);
+      case 'atu': if (x.atu !== v) this.write('SWH19;DS;'); return;
+      case 'qsk': if (x.qsk !== v) this.write('SWH10;IC;'); return;
+    }
+  }
+  tuneTx(on) { this.write(on ? 'SWT19;' : 'RX;'); }
+  // VOX und Monitor aus. In CW bleibt beides: VOX braucht der K3S dort zum Senden, der Monitor ist der Mithörton.
+  // FSK D und PSK D benutzen dieselbe VOX wie CW, deshalb wird in DATA erst der Untermode gelesen
+  quiet() { const m = (this.active() || {}).mode || ''; if (/^DATA/.test(m)) { this.quietDt = true; this.write('DT;'); } else if (!/^CW/.test(m)) this.write('VX0;ML000;VX;'); }
   setPower(w) { this.write(`PC${String(Math.max(0, Math.min(110, Math.round(w)))).padStart(3, '0')};PC;`); }
 }
 

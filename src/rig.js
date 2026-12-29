@@ -7,6 +7,8 @@ const auth = require('./auth');
 const { Encoder, decode } = require('../public/adpcm');
 const { Limiter, Agc } = require('../public/level');
 const eq = require('./eq');
+const { Prefs } = require('./prefs');
+const panel = require('./radios/panel');
 const RX_RATE = 12000;
 const voice = require('./voice');
 const { Ftx } = require('./ftx');
@@ -32,7 +34,7 @@ class Rig {
     this.tx = null; this.radio = null; this.running = false;
     this.enc = new Encoder(); this.audioSeq = 0; this.audioBuf = new Float32Array(0);
     this.lastMeter = 0; this.ampState = null; this.omSub = null; this.omKey = '';
-    this.ftx = new Ftx(this); this.rtty = new Rtty(this); this.rade = new Rade(this); this.vp = new voice.Player(this);
+    this.ftx = new Ftx(this); this.rtty = new Rtty(this); this.rade = new Rade(this); this.vp = new voice.Player(this); this.prefs = new Prefs(this);
   }
   get cfg() { return this.st.cfg; }
   log(msg) { this.st.log(`[${this.dev.name}] ${msg}`); }
@@ -45,17 +47,19 @@ class Rig {
   // ---------- Verbindung ----------
   ensureRunning() {
     clearTimeout(this.idleTimer); this.idleTimer = null;
-    if (this.running) return;
+    if (this.running || this.switching) return;
     this.running = true;
     const dev = this.dev;
     let r;
-    if (DRIVERS[dev.type]) r = new (DRIVERS[dev.type]())(this.cfg, dev);
+    if (this.bridge && dev.type === 'flex') r = new (require('./radios/flexguest'))(this.cfg, { ...dev, ip: this.st.flexIpOf(this) });   // bedient wird das Flex über die Bridge
+    else if (DRIVERS[dev.type]) r = new (DRIVERS[dev.type]())(this.cfg, dev);
     else { r = new RadioBase(this.cfg); r.state.status = 'Unbekannter Radiotyp'; }
     if (dev.type !== 'demo') r.state.rfPower = null;   // unbekannt, bis das Radio den Wert meldet
     this.radio = r; r.state.type = dev.type;   // der Browser unterscheidet damit Flex und Nicht-Flex
     r.on('state', (patch) => {
       if (patch.connected === false && dev.type !== 'demo') { r.state.rfPower = null; patch = { ...patch, rfPower: null }; const f = r.state.flex; if (f && f.tx) delete f.tx.tunePower; }
       this.broadcast({ t: 'radio', patch }); if (('slices' in patch || 'pan' in patch || 'activeSlice' in patch) && r.snapshot) this.scheduleSave(); if ('flex' in patch) this.syncAmp(); if ('rfPower' in patch || 'connected' in patch) this.enforcePwr(); if ('connected' in patch) this.st.pushRadios(); });
+    r.on('state', (patch) => { if (r === this.radio) { if (patch.connected && !r.state.tx) this.quiet(); if ('slices' in patch && !this.tx) this.quietMode(); this.prefs.track(); } });
     r.on('ready', () => { if (r === this.radio) this.restoreState(); if (r === this.radio) { this.ftx.reconnected(); this.rtty.reconnected(); this.rade.reconnected(); } if (r === this.radio) this.syncTempo(); });
     r.on('meter', (p) => { const now = Date.now(); if (p && p.swr != null) this.swrMeasAt = now; else if (p && p.swr === null) this.lastMeter = 0; if (now - this.lastMeter > 100) { this.lastMeter = now; this.broadcast({ t: 'meter', smeter: r.state.smeter, fwdW: r.state.fwdW, swr: r.state.swr, mx: r.state.mx || null }); } });
     r.on('pan', (bins, meta) => this.sendPan(bins, meta));
@@ -87,12 +91,12 @@ class Rig {
     this.log('getrennt' + (reason ? ` (${reason})` : ''));
     this.st.pushRadios();
   }
-  async restart(dev) { if (dev) this.dev = dev; const was = this.running; await this.stopRadio('neu gestartet'); if (was || this.clients().length || this.permanent()) this.ensureRunning(); }
+  async restart(dev) { if (this.bridge) this.bridge.end('Geräteeinstellung geändert'); if (dev) this.dev = dev; const was = this.running; await this.stopRadio('neu gestartet'); if (was || this.clients().length || this.permanent()) this.ensureRunning(); }
   // Ohne Benutzer, ohne Senden und ohne laufendes FT8 nach 10 s trennen.
   // Läuft FT8 ohne Benutzer weiter, wird es nach 5 Minuten beendet (außer mitten in einer Aussendung).
   checkIdle() {
     if (!this.running) return;
-    if (this.permanent()) return;   // Flex-Emulation oder Interlock: dauerhaft verbunden
+    if (this.bridge || this.permanent()) return;   // Bridge, Flex-Emulation oder Interlock: dauerhaft verbunden
     if (this.clients().length) { this.aloneSince = 0; clearTimeout(this.idleTimer); this.idleTimer = null; return; }
     if (!this.aloneSince) this.aloneSince = Date.now();
     if (this.ftx.on_ && !this.tx && !this.ftx.sending && Date.now() - this.aloneSince > 5 * 60000) this.ftx.stop('niemand hat das Radio gewählt');
@@ -395,6 +399,8 @@ class Rig {
     for (let i = 0; i < row.length; i++) b[25 + i] = Math.min(255, Math.round((row[i] - lo) / step));
     for (const c of l) c.ws.send(b);
   }
+  // Typ 10: Zeile des FT-Wasserfalls (Uhrzeit f64, dann 1024 Punkte 0–3000 Hz)
+  sendFtWf(b) { for (const c of this.panClients()) c.ws.send(b); }
   onBinary(c, data) {
     if (data[0] !== 3) return;
     if (!this.tx || this.tx.user !== c.user.name || this.tx.kind !== 'voice' || this.tx.la || this.tx.play) return;   // la/play: Ton kommt aus dem Logprogramm bzw. Sprachspeicher
@@ -404,7 +410,7 @@ class Rig {
 
   // ---------- Rechte ----------
   can(c, rank) { return RANK[c.user.role] >= RANK[rank]; }
-  isController(c) { return !!c && this.controller === c.user.name && c.rigId === this.id; }
+  isController(c) { if (c && c.link && this.bridge) return !!this.emuOwner && this.bridge.id === c.brId && this.bridge.user.name === c.user.name; return !!c && this.controller === c.user.name && c.rigId === this.id; }
   requireControl(c) { if (!this.isController(c)) throw new Error('Du hast keine Kontrolle über dieses Radio'); }
   // Slice, auf dem gesendet wird. Ohne Slices (K3S, FT-2000, IC-7300) bei Split mit der Frequenz von VFO B
   txSlice() {
@@ -471,6 +477,7 @@ class Rig {
       else if (reason !== 'CW fertig') { r.cwStop(); r.ptt(false); }
     } catch {}
     if (t.kind === 'ftx' && this.ftx.sending && reason !== 'FT8 fertig') this.ftx.haltTx();
+    if (t.ext && this.bridge && !['losgelassen', 'CW fertig', 'Tune aus'].includes(reason)) this.bridge.forceRx();
     const dur = Math.round((Date.now() - t.since) / 100) / 10;
     if (t.kind === 'emucw' && r && r.keying) r.keying.paddle(false);
     // Senden vom Bedien-Client wurde abgebrochen: Taste los und gesperrt, bis 1 s lang nicht gegeben wurde
@@ -497,6 +504,8 @@ class Rig {
     if ((this.tx.kind === 'voice' || this.tx.kind === 'emucw' || this.tx.kind === 'emutune') && now - this.tx.lastBeat > this.cfg.tx.heartbeatMs) return this.unkey('Heartbeat fehlt');
     if (now - this.tx.since > this.cfg.tx.maxSeconds * 1000) return this.unkey('Zeitlimit erreicht');
     this.checkSwr(now); if (!this.tx) return;
+    // Tuner im Radio: fertig, sobald das Radio nach dem Abstimmen wieder empfängt
+    if (this.tx.kind === 'tune' && r.xCmd && this.dev.type !== 'flex') { if (r.state.tx) this.tx.seen = true; else if (this.tx.seen || now - this.tx.since > 4000) return this.unkey('Tune aus'); }
     if (this.tx.kind === 'tune' && now - this.tx.since > 20000) return this.unkey('Tune nach 20 s beendet');
     if (this.tx.kind === 'cw') {
       // Ende: mit eigener Tastung (WinKeyer/CW-Port) meldet cwBusy es genau, über CAT zählt der Sendezustand des Radios (Wortpausen bei QSK)
@@ -508,6 +517,7 @@ class Rig {
 
   // ---------- Kontrolle ----------
   pushState() {
+    if (this.controller !== (this.lastCtl || null)) { this.lastCtl = this.controller; this.prefs.taken(); if (this.radio) { this.quietFor = (this.radio.active() || {}).mode; if (!this.tx) this.quiet(); } }
     if (this.ftx.ctl && this.ftx.ctl.user.name !== this.controller && (this.ftx.txEnabled || this.ftx.sending)) this.ftx.haltTx('Kontrolle gewechselt');
     const users = new Map();
     for (const c of this.clients()) { const u = users.get(c.user.name) || { name: c.user.name, call: c.user.call, role: c.user.role, listening: false, sessions: 0 }; u.listening = u.listening || c.audio; u.sessions++; users.set(c.user.name, u); }
@@ -536,7 +546,8 @@ class Rig {
 
   onControl(c, m) {
     const me = c.user.name;
-    if (this.emuOwner && ['take', 'request', 'give'].includes(m.action)) throw new Error(`${this.dev.name} ist in Benutzung durch ${this.emuOwner}`);
+    if (this.bridge && m.action === 'take' && this.can(c, 'admin')) this.bridge.end(`freigegeben von ${me}`);   // Admin nimmt das Radio zurück
+    if ((this.emuOwner || this.bridge) && ['take', 'request', 'give'].includes(m.action)) throw new Error(`${this.dev.name} ist in Benutzung durch ${this.emuOwner || this.bridge.label()}`);
     switch (m.action) {
       case 'take':
         if (!this.can(c, 'operator')) throw new Error('Hörer können keine Kontrolle übernehmen');
@@ -616,6 +627,9 @@ class Rig {
     }
   }
   trxOff() { const p = this.radio && this.radio.state.power; return p === 'off' || p === 'wait'; }
+  // K3S, FT-2000, IC-7300, FT-710: VOX und Monitor sind immer aus, sobald jemand die Kontrolle hat
+  quiet() { const r = this.radio; if (this.controller && r && r.quiet && r.state.connected && !this.trxOff()) r.quiet(); }
+  quietMode() { const a = this.radio.active(), m = a && a.mode; if (this.quietFor === m) return; this.quietFor = m; this.quiet(); }   // K3S: VOX und Monitor gelten je Betriebsart
   onRadio(c, m) {
     this.requireControl(c);
     const r = this.radio, s = m.slice;
@@ -627,7 +641,16 @@ class Rig {
       return void r.setTrx(!!m.on).catch((e) => { this.log(e.message); this.send(c, { t: 'notice', level: 'error', text: e.message }); });
     }
     if (this.trxOff()) { if (Date.now() - (c.offMsg || 0) < 3000) return; c.offMsg = Date.now(); throw new Error('Das Radio ist ausgeschaltet'); }
+    if (m.cmd === 'x') { const v = panel.clean(this.dev.type, String(m.key || ''), m.val); if (v === undefined || !r.xCmd) return; m = { ...m, key: String(m.key), val: v }; }
+    this.prefs.cmd(c.user.name, m);
     switch (m.cmd) {
+      case 'x':
+        if (m.key === 'atuTune') {
+          if (this.tx && this.tx.kind === 'tune') return this.unkey('Tune aus');
+          if (this.tx || r.state.tx) throw new Error('Es wird bereits gesendet');
+          return void this.key(c, 'tune');
+        }
+        return r.xCmd(m.key, m.val);
       case 'tune': {
         const hz = Math.round(+m.hz); if (!(hz > 100000 && hz < 1.5e9)) return;
         if (this.tx) {
@@ -775,7 +798,7 @@ class Rig {
   emuIo() {
     const r = () => this.radio;
     return {
-      cat: (fn, ...a) => { const x = r(); if (fn === 'setPower' && this.pwrLimit()) a[0] = Math.min(this.pwrLimit(), a[0]); if (x && typeof x[fn] === 'function') { try { x[fn](...a); } catch (e) { this.log('Flex-Emulation: ' + e.message); } } },
+      cat: (fn, ...a) => { const x = r(); if (fn === 'setVox') a[0] = false; if (fn === 'setPower' && this.pwrLimit()) a[0] = Math.min(this.pwrLimit(), a[0]); if (x && typeof x[fn] === 'function') { try { x[fn](...a); } catch (e) { this.log('Flex-Emulation: ' + e.message); } } },
       onRxAudio: (cb) => { const x = r(); x.on('audio', cb); return () => { try { x.off('audio', cb); } catch {} }; },
       onSpectrum: (cb) => { const x = r(); x.on('sdrrow', cb); return () => { try { x.off('sdrrow', cb); } catch {} }; },
       sdrActive: () => !!(r() && r().sdr),
@@ -817,6 +840,7 @@ class Rig {
         stop: () => { const k = r() && r().keying; if (k) k.abort(); },
         speed: (w) => { const k = r() && r().keying; if (k && k.hasWinkey) k.wkSpeed(w); }
       },
+      linkMic: () => !!(this.tx && this.tx.link && this.tx.kind === 'voice' && !this.tx.la),   // PTT vom Logprogramm: Ton vom Mikrofon am Maestro
       guiOwner: (name) => this.setEmuOwner(name)
     };
   }
@@ -841,6 +865,7 @@ class Rig {
   }
   // Senden vom Bedien-Client – dieselben Sperren wie im Browser (Admin-Freigabe, Bänder, Antennen, Zeitlimit)
   emuTxAllowed() {
+    if (this.bridge && !this.bridge.mayTx()) return 'Keine Sendeberechtigung';
     if (!this.radio || !this.radio.state.connected) return 'Radio nicht verbunden'; if (this.trxOff()) return 'Das Radio ist ausgeschaltet';
     const s = this.txSlice(); if (!s || !this.inTxBand(s.freq)) return 'Sendefrequenz außerhalb der freigegebenen Bänder';
     if (this.antCfg().enabled && !this.antOk) return 'Antennenanschlüsse entsprechen nicht der Vorgabe – Senden gesperrt, bis sie stimmen';
@@ -863,6 +888,42 @@ class Rig {
     else if (k !== 'cw') { if (k === 'emucw' && r.keying && r.keying.hasWinkey) r.keying.paddle(true); r.ptt(true); }
     this.pushState(); this.st.pushRadios(); return null;
   }
+  // ---------- Bridge (ML-Remote Link): Maestro/AetherSDR aus einem anderen Netz, siehe bridge.js ----------
+  bridgeOn(s) {
+    this.bridge = s; if (this.dev.type === 'flex') return this.swapDriver('Bedienung über ML-Remote Link');
+    this.ensureRunning(); if (!this.emu) this.startEmu(); this.emu.cwDelay = 150; this.pushState(); this.st.pushRadios();
+  }
+  bridgeOff(s) {
+    if (this.bridge !== s) return; this.setEmuOwner(null); this.bridge = null;
+    if (this.dev.type === 'flex') return this.swapDriver('Bedienung über ML-Remote Link beendet');
+    if (this.emu) this.emu.cwDelay = 50;
+    if (this.emu && this.emu.o.internal) { this.emu.stop(); this.emu = null; if (this.extra) delete this.extra.emu; this.pushExtra(); }
+    this.pushState(); this.st.pushRadios(); this.checkIdle();
+  }
+  // Flex: zwischen eigenem Bedien-Client und stillem Begleiter wechseln
+  async swapDriver(why) {
+    if (this.switching) return; this.switching = true;
+    try { if (this.running) await this.stopRadio(why); } finally { this.switching = false; }
+    if (this.bridge || this.clients().length) this.ensureRunning(); this.pushState();
+    if (!!this.bridge !== !!(this.running && this.radio.setFollow) && this.running) this.swapDriver(why);   // inzwischen beendet oder neu begonnen
+  }
+  // Senden durch den Bedien-Client am echten Flex: Das Radio tastet selbst, hier wird geprüft und mitgezählt
+  bridgeKey(kind) {
+    const why = (kind === 'cw' ? this.emuCwAllowed() : this.emuTxAllowed()) || (kind === 'tune' && this.pwrWhy(true)); if (why) return why;
+    if (this.tx) { if (!this.tx.ext) return 'Sender belegt'; this.tx.lastBeat = Date.now(); if (this.tx.kind === 'cw') { this.tx.idle = 0; if (kind !== 'cw') this.tx.kind = kind; } return ''; }
+    const s = this.txSlice(); this.tx = { user: this.emuOwner || this.bridge.label(), kind, since: Date.now(), lastBeat: Date.now(), freq: s.freq, mode: s.mode, emu: true, ext: true };
+    this.pushState(); this.st.pushRadios(); return '';
+  }
+  bridgeUnkey(kind) { if (this.tx && this.tx.ext && this.tx.kind === kind) this.unkey(kind === 'tune' ? 'Tune aus' : 'losgelassen'); }
+  // Sendezustand vom Radio: auch Senden über VOX oder eine Taste am Radio wird geprüft
+  bridgeTx(on) {
+    const r = this.radio; if (!this.bridge || !r || !r.txOurs) return;
+    if (on) {
+      if (this.tx) { this.tx.seen = true; return; } if (!r.txOurs()) return;
+      const why = this.bridgeKey('voice'); if (!why) { this.tx.seen = true; return; }
+      r.ptt(false); r.cwStop(); this.bridge.forceRx(); this.bridge.notice(why);
+    } else if (this.tx && this.tx.ext && this.tx.seen && this.tx.kind !== 'cw') this.unkey(this.tx.kind === 'tune' ? 'Tune aus' : 'losgelassen');
+  }
   emuUnkey(kind, why) { if (this.tx && this.tx.emu) this.unkey(why || 'losgelassen'); }
   emuBeat() { if (!this.tx || !this.tx.emu) return false; this.tx.lastBeat = Date.now(); return true; }
   radioSrc() {
@@ -870,21 +931,29 @@ class Rig {
     return { freqA: a.freq || 0, freqB: st.freqB || 0, split: !!st.split, mode: a.mode || 'USB', tx: !!st.tx, rfPower: st.rfPower ?? 100, maxPower: +this.dev.maxPower || 100, ant: st.ant, rxAnt: !!st.rxAnt, bw: Math.abs((a.filterHi || 0) - (a.filterLo || 0)),
       gui: { ritOn: !!st.ritOn, xitOn: !!st.xitOn, ritOffset: st.ritOffset || 0, nb: !!a.nb, nr: !!a.nr, notch: !!st.notch, vox: !!st.vox, cmp: st.cmp || 0, mic: st.mic || 0, qsk: !!st.qsk, wpm: st.cwWpm || 0, pitch: st.pitch || 0, pre: !!st.pre, att: !!st.att } };
   }
+  // Kennung der Emulation. Ohne eigene Einrichtung (nur Bridge): Name des Geräts und je Radio eine andere Seriennummer
+  emuOpts() {
+    const d = this.dev, own = !!d.fxEnabled, k = [...this.st.rigs.keys()].indexOf(this.id);
+    return { name: own ? d.fxName || d.name : d.name, serial: own ? d.fxSerial : '2450-1213-6600-03' + (50 + Math.max(0, k) % 50), model: d.fxModel, version: d.fxVersion, ip: own ? d.fxIp : '', call: this.cfg.station.callsign, panSpan: d.sdrSpan, internal: !own };
+  }
+  startEmu() {
+    const d = this.dev, FlexEmu = require('./flexemu');
+    // K3S, IC-7300, FT-2000 und FT-710: vollständige Emulation mit Bedien-Clients (Maestro/AetherSDR) wie ML-Control
+    this.emu = new FlexEmu(this.emuOpts(), () => this.radioSrc(), () => this.st.flexVersion(), /^(k3s|ic7300|ft2000|ft710)$/.test(d.type) ? this.emuIo() : null);   // Version des echten Flex im Netz
+    this.emu.on('log', (m) => this.log(m));
+    this.emu.on('status', (st) => { this.extra = { ...(this.extra || {}), emu: st }; this.pushExtra(); });
+    this.emu.start();
+  }
+  // Meldung der Emulation für das Netz des Link-PCs
+  emuText() { const E = require('./flexemu'), e = this.emu || new E(this.emuOpts(), () => ({}), () => this.st.flexVersion(), null); return e.discoveryText('0.0.0.0'); }
   startExtras() {
     const d = this.dev, r = this.radio;
     this.antOk = !this.antCfg().enabled; this.antApplied = 0; this.antLast = '';
     clearInterval(this.antT); this.antT = setInterval(() => this.checkAnt(), 1000);
     r.on('state', (p) => { if ('slices' in p || 'ant' in p || 'rxAnt' in p || 'connected' in p) { clearTimeout(this.antDeb); this.antDeb = setTimeout(() => this.checkAnt(), 150); } });
     r.on('state', (p) => { if (p.split && this.ftx.on_) this.endSplit('in FT8/FT4 gibt es kein Split'); });
-    if (d.fxEnabled && d.type !== 'flex') {
-      const FlexEmu = require('./flexemu');
-      const verFn = () => this.st.flexVersion();   // Version des echten Flex im Netz
-      // K3S, IC-7300, FT-2000 und FT-710: vollständige Emulation mit Bedien-Clients (Maestro/AetherSDR) wie ML-Control
-      this.emu = new FlexEmu({ name: d.fxName || d.name, serial: d.fxSerial, model: d.fxModel, version: d.fxVersion, ip: d.fxIp, call: this.cfg.station.callsign, panSpan: d.sdrSpan }, () => this.radioSrc(), verFn, (d.type === 'k3s' || d.type === 'ic7300' || d.type === 'ft2000' || d.type === 'ft710') ? this.emuIo() : null);
-      this.emu.on('log', (m) => this.log(m));
-      this.emu.on('status', (st) => { this.extra = { ...(this.extra || {}), emu: st }; this.pushExtra(); });
-      this.emu.start();
-    }
+    r.on('state', (p) => { if ('tx' in p) this.bridgeTx(!!p.tx); });
+    if (d.type !== 'flex' && (d.fxEnabled || this.bridge)) this.startEmu();
     if (d.rlEnabled) {
       const Denkovi = require('./denkovi');
       const map = String(d.rlMap || Denkovi.DEFAULT_MAP.join(',')).split(',').map(x => parseInt(x, 10) || 0);

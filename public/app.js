@@ -185,6 +185,7 @@ function onBinary(b) {
     S.binsMeta = { center: dv.getFloat64(1, true), bandwidth: dv.getFloat64(9, true), minDbm: dv.getFloat32(17, true), maxDbm: dv.getFloat32(21, true) };
     S.binsRaw = b.subarray(25); S.bins = avgBins(S.binsRaw, S.binsMeta); S.newFrame = true;
   }
+  else if (b[0] === 10) FW.onRow(b);
   else if (b[0] === 7) {
     const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), base = dv.getFloat32(17, true) * 128, step = dv.getFloat32(21, true) * 128;
     const n = b.byteLength - 25, row = new Int16Array(n); for (let i = 0; i < n; i++) row[i] = base + b[25 + i] * step;
@@ -212,7 +213,7 @@ function renderStation() {
   const canTx = ctl && me.tx && !trxOff();
   $('#pttBtn').disabled = !canTx; $('#pttFab').disabled = !canTx;
   $('#stopTx').disabled = !(st.tx && (rank() >= 1));
-  renderTrx(); renderUsers(); renderRadioSel(); renderAmp(); renderFtx(); renderVfoB();
+  renderRigTab(); renderTrx(); renderUsers(); renderRadioSel(); renderAmp(); renderFtx(); renderVfoB();
   $('#tuneBtn').classList.toggle('on', !!(st.tx && st.tx.kind === 'tune'));
 }
 
@@ -727,7 +728,7 @@ function frame(ts) {
   if (Layout.hidden('spec')) return;
   if (!S.radio.caps.pan && Audio_.analyser && ts - lastAudioFft > 66) { lastAudioFft = ts; S.audioBins = audioBins(); if (S.audioBins) { wfLine(S.audioBins); S.newFrame = true; } }
   if (S.newFrame) { S.newFrame = false; if (S.radio.caps.pan && S.binsRaw) wfLine(S.binsRaw); resizeCanvases(); drawPan(); }
-  wfCheck();
+  wfCheck(); FW.draw();
 }
 requestAnimationFrame(frame);
 
@@ -747,6 +748,7 @@ function zeroBeat(f) {
 }
 // Interaktion Panadapter/Wasserfall
 function initSpectrum() {
+  FW.init();
   const pts = new Map(); let drag = null;
   const fAt = (el, clientX) => { const r = el.getBoundingClientRect(), m = panMeta(); return m.center - m.bandwidth / 2 + (clientX - r.left) / r.width * m.bandwidth; };
   for (const el of [$('#pan'), $('#wf')]) {
@@ -1366,7 +1368,7 @@ function renderSpots() {
 // Mode für einen Spot: Hinweis im Kommentar, sonst Bandplan (CW-, Digital-, SSB-Bereich)
 function spotModeKind(sp) {
   const c = String(sp.comment || '').toUpperCase();
-  if (/\b(FT8|FT4|JT65|JT9|PSK\d*|MSK144|Q65|JS8)\b/.test(c)) return 'dig';
+  if (/\b(FT8|FT4|FT2|JT65|JT9|PSK\d*|MSK144|Q65|JS8)\b/.test(c)) return 'dig';
   if (/\bRTTY\b/.test(c)) return 'rtty';
   if (/\bCW\b|\bWPM\b/.test(c)) return 'cw';
   if (/\b(SSB|USB|LSB)\b/.test(c)) return 'ssb';
@@ -2363,7 +2365,7 @@ function showTab(id) {
   $$('#tabs button').forEach(b => b.classList.toggle('act', b.dataset.tab === id));
   $$('.right .panel').forEach(p => p.classList.toggle('hidden', p.id !== 'p-' + id));
   if (id === 'chat') renderChat();
-  if (id === 'flex') renderFlex();
+  if (id === 'flex' || id === 'rig') renderFlex();
   if (id === 'txp') micPrefetch(gestureTab);
 }
 

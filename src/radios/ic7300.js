@@ -30,6 +30,8 @@ const fromBcdFreq = (d, i, n = 5) => { if (i + n > d.length) return -1; let f = 
 const bandOf = (hz) => BAND_EDGE.findIndex(([lo, hi]) => hz >= lo && hz <= hi);
 const scale = (v, from, to) => Math.round(Math.max(0, Math.min(from, v)) * to / from);
 
+const pbt = (v) => Math.max(-100, Math.min(100, Math.round((v - 128) / 1.27)));   // Twin PBT: 128 = Mitte
+
 // Panadapter-Quelle „Scope“: gleiche Schnittstelle wie der SDR-Stick (request/freeze/stop)
 class IcScope {
   constructor() { this.c = 0; this.bw = 0; this.freeze = false; }
@@ -51,7 +53,7 @@ class IC7300 extends CatSerialRadio {
     this.maxW = +dev.maxPower || 100;
     this.q = []; this.wait = false; this.sent = 0; this.buf = Buffer.alloc(0); this.n = 0;
     this.icMode = 0x01; this.icFil = 1; this.icWidth = -1; this.icData = false; this.cmpOn = false;
-    this.bandFreq = {}; this.canPower = true;
+    this.bandFreq = {}; this.canPower = true; this.usePanel('ic7300');
     this.scopeSpan = 0; this.scopeOn = false; this.scopeDue = 0; this.scopeParts = null;
   }
 
@@ -101,6 +103,7 @@ class IC7300 extends CatSerialRadio {
       R(0x15, 0x02);
       if (n % 4 === 0) { R(0x04); R(0x1A, 0x06); R(0x1A, 0x03); R(0x25, 0x01); R(0x0F); R(0x21, 0x00); R(0x21, 0x01); R(0x21, 0x02); }
       if (n % 8 === 2) { R(0x14, 0x0A); R(0x14, 0x0C); R(0x16, 0x22); R(0x16, 0x40); R(0x16, 0x12); R(0x14, 0x01); R(0x14, 0x02); R(0x16, 0x02); R(0x11); R(0x16, 0x41); }
+      if (n % 8 === 5) { for (const s of [0x03, 0x06, 0x07, 0x08, 0x0D, 0x0F, 0x12]) R(0x14, s); R(0x16, 0x48); R(0x16, 0x57); R(0x16, 0x65); }
       if (n % 8 === 6) { R(0x16, 0x47); R(0x14, 0x09); R(0x14, 0x0B); R(0x14, 0x0E); R(0x16, 0x44); R(0x16, 0x46); R(0x16, 0x50); R(0x1C, 0x01); }
     }
     if (n % 4 === 0) this.scopeTick();
@@ -173,7 +176,7 @@ class IC7300 extends CatSerialRadio {
         break;
       case 0x1C:
         if (d.length >= 3 && d[1] === 0x00) { const tx = d[2] > 0; if (!tx && this.state.tx) this.meter({ fwdW: 0, swr: null }); this.chg({ tx }); }
-        else if (d.length >= 3 && d[1] === 0x01) this.chg({ atu: d[2] > 0 });
+        else if (d.length >= 3 && d[1] === 0x01) { this.chg({ atu: d[2] > 0 }); this.xv({ atu: d[2] > 0 }); }
         break;
       case 0x14:
         if (d.length >= 4) {
@@ -181,28 +184,38 @@ class IC7300 extends CatSerialRadio {
           switch (d[1]) {
             case 0x01: this.upd({ audio: Math.round(v / 2.55) }); break;
             case 0x02: this.upd({ rfgain: scale(v, 255, 250) }); break;
-            case 0x09: this.chg({ pitch: 300 + Math.round(v * 600 / 255) }); break;
+            case 0x09: this.chg({ pitch: 300 + Math.round(v * 600 / 255) }); this.xv({ pitch: Math.round((300 + v * 600 / 255) / 5) * 5 }); break;
+            case 0x03: this.xv({ sql: scale(v, 255, 100) }); break;
+            case 0x06: this.xv({ nrL: scale(v, 255, 100) }); break;
+            case 0x12: this.xv({ nbL: scale(v, 255, 100) }); break;
+            case 0x07: this.xv({ pbtI: pbt(v) }); break;
+            case 0x08: this.xv({ pbtO: pbt(v) }); break;
+            case 0x0D: this.xv({ mnf: scale(v, 255, 100) }); break;
+            case 0x0F: this.xv({ bkd: Math.round(20 + v * 110 / 255) / 10 }); break;
             case 0x0A: this.chg({ rfPower: scale(v, 255, this.maxW) }); break;
-            case 0x0B: this.chg({ mic: scale(v, 255, 60) }); break;
+            case 0x0B: this.chg({ mic: scale(v, 255, 60) }); this.xv({ mic: scale(v, 255, 100) }); break;
             case 0x0C: this.chg({ cwWpm: 6 + scale(v, 255, 42) }); break;
-            case 0x0E: this.compLvl = scale(v, 255, 40); this.chg({ cmp: this.cmpOn ? this.compLvl : 0 }); break;
+            case 0x0E: this.compLvl = scale(v, 255, 40); this.chg({ cmp: this.cmpOn ? this.compLvl : 0 }); this.xv({ cmpL: scale(v, 255, 100) }); break;
           }
         }
         break;
-      case 0x11: if (d.length >= 2) this.chg({ att: d[1] > 0 }); break;
+      case 0x11: if (d.length >= 2) { this.chg({ att: d[1] > 0 }); this.xv({ att: d[1] > 0 ? 20 : 0 }); } break;
       case 0x16:
         if (d.length >= 3) {
           const on = d[2] > 0;
           switch (d[1]) {
-            case 0x02: this.chg({ pre: on, preLvl: Math.min(2, d[2]) }); break;
+            case 0x02: this.chg({ pre: on, preLvl: Math.min(2, d[2]) }); this.xv({ pre: Math.min(2, d[2]) }); break;
             case 0x22: this.upd({ nb: on }); break;
             case 0x12: this.upd({ agc: d[2] === 0x01 ? 'fast' : d[2] === 0x02 ? 'mid' : 'slow' }); break;
             case 0x40: this.upd({ nr: on }); this.chg({ nrOn: on }); break;
-            case 0x41: this.chg({ notch: on }); break;
-            case 0x47: this.chg({ qsk: d[2] === 0x02 }); break;
+            case 0x48: this.xv({ mnotch: on }); break;
+            case 0x57: this.xv({ mnw: Math.min(2, d[2]) }); break;
+            case 0x65: this.xv({ ip: on }); break;
+            case 0x41: this.chg({ notch: on }); this.xv({ anotch: on }); break;
+            case 0x47: this.chg({ qsk: d[2] === 0x02 }); this.xv({ bk: Math.min(2, d[2]) }); break;
             case 0x46: this.chg({ vox: on }); break;
             case 0x50: this.chg({ lock: on }); break;
-            case 0x44: this.cmpOn = on; this.chg({ cmp: on ? (this.compLvl || 0) : 0 }); break;
+            case 0x44: this.cmpOn = on; this.chg({ cmp: on ? (this.compLvl || 0) : 0 }); this.xv({ cmpOn: on }); break;
           }
         }
         break;
@@ -361,6 +374,25 @@ class IC7300 extends CatSerialRadio {
   setCmp(v) { v = Math.max(0, Math.min(40, Math.round(+v))); if (v > 0) this.add([0x14, 0x0E, ...bcd2(scale(v, 40, 255))]); this.add([0x16, 0x44, v > 0 ? 1 : 0]); this.add([0x16, 0x44], true); this.add([0x14, 0x0E], true); }
   setVox(on) { this.add([0x16, 0x46, on ? 1 : 0]); this.add([0x16, 0x46], true); }
   setLock(on) { this.add([0x16, 0x50, on ? 1 : 0]); this.add([0x16, 0x50], true); }
+  xCmd(k, v) {
+    const L = { sql: 0x03, nrL: 0x06, mic: 0x0B, mnf: 0x0D, cmpL: 0x0E, nbL: 0x12 }, S = { ip: 0x65, anotch: 0x41, mnotch: 0x48, cmpOn: 0x44, bk: 0x47, mnw: 0x57 };
+    // eine schon wartende gleiche Abfrage stünde vor dem Befehl und brächte noch den alten Wert
+    const rb = (...c) => { const b = this.frame(c); this.q = this.q.filter(f => !(f.read && f.b.equals(b))); this.add(c, true); };
+    const lvl = (c, x) => { this.add([0x14, c, ...bcd2(x)]); rb(0x14, c); };
+    if (L[k]) return lvl(L[k], v * 2.55);
+    if (S[k]) { this.add([0x16, S[k], +v]); return rb(0x16, S[k]); }
+    switch (k) {
+      case 'pre': return this.setPreLevel(v);
+      case 'att': return this.setAttLevel(v);
+      case 'pbtI': return lvl(0x07, 128 + v * 1.27);
+      case 'pbtO': return lvl(0x08, 128 + v * 1.27);
+      case 'pitch': return lvl(0x09, (v - 300) * 255 / 600);
+      case 'bkd': return lvl(0x0F, (v - 2) * 255 / 11);
+      case 'atu': this.add([0x1C, 0x01, v ? 1 : 0]); return rb(0x1C, 0x01);
+    }
+  }
+  tuneTx(on) { this.sw(on ? 'SWT19' : 'RX'); }
+  quiet() { this.add([0x16, 0x46, 0]); this.add([0x16, 0x45, 0]); this.add([0x16, 0x46], true); }   // VOX und Monitor aus
   // K3-Schaltercodes der Emulation (ML-Control IcSwitch)
   sw(code) {
     switch (code) {

@@ -1,6 +1,7 @@
 'use strict';
 // ML-Remote Link: Verbindung zum Windows-Programm für Logprogramme (CAT, PTT, WinKeyer, UDP-Logging).
-// Link folgt dem Radio, das der Benutzer im Browser gewählt hat. Es zählt nicht als anwesend: Es hält weder Radio noch Kontrolle.
+// Link folgt dem Radio, das der Benutzer im Browser gewählt hat. Stellt Link ein Radio im Netz bereit (Bridge, siehe bridge.js), folgt es diesem.
+// Es zählt nicht als anwesend: Es hält weder Radio noch Kontrolle.
 // Der Zustand geht in einheitlicher Form an Link (Betriebsarten wie beim Flex), die Zuordnung je Radio steht hier.
 const { bandOf, adifRecord } = require('./logbook');
 const crypto = require('crypto');
@@ -35,6 +36,7 @@ class LinkHub {
 
   // ----- Zustand -----
   rig(l) {
+    if (l.br) { const r = this.st.rigs.get(l.br) || null; l.rigId = r ? r.id : null; return r; }
     const c = [...this.st.clients].find(x => x.user.name === l.user.name && x.rigId), r = c ? this.st.rigs.get(c.rigId) : null;
     l.rigId = r ? r.id : null; return r;
   }
@@ -47,12 +49,19 @@ class LinkHub {
       mode: modeOut(a.mode), split: !!st.split, tx: !!(tx || st.tx), mine: !!(tx && tx.link === l && tx.kind === 'voice'), cw: !!(tx && tx.kind === 'cw' && !tx.idle), wpm: Math.round(st.cwWpm || 0),
       rit: own ? !!st.ritOn : !!a.rit, xit: own ? !!st.xitOn : !!a.xit, ritHz: Math.round((own ? st.ritOffset : a.ritFreq) || 0), xitHz: Math.round((own ? st.ritOffset : a.xitFreq) || 0) };
   }
+  // Radios für die Bridge mit Belegung und die Meldung (Discovery) des gewählten
+  pushBridge(l) {
+    if (!l.brId || l.ws.readyState !== 1) return; const B = this.st.bridges, r = l.br && this.st.rigs.get(l.br);
+    const s = JSON.stringify({ t: 'bridge', radios: B.list().map(x => { const q = this.st.rigs.get(x.id); return { ...x, by: B.busy(q, l.brId, l.user.name), mine: !!(q.bridge && q.bridge.id === l.brId) }; }), radio: l.br || '', disc: r ? B.discovery(r) : '' });
+    if (s !== l.brLast) { l.brLast = s; l.ws.send(s); }
+  }
   push(l) { const s = JSON.stringify(this.snap(l)); if (s !== l.last && l.ws.readyState === 1) { l.last = s; l.ws.send(s); } }
-  tick() { for (const l of this.links) { try { this.push(l); } catch (e) { if (l.why !== e.message) { l.why = e.message; this.st.log('ML-Remote Link: ' + e.message); } } } }
+  tick() { this.tn = (this.tn || 0) + 1; for (const l of this.links) { try { this.push(l); if (this.tn % 10 === 0) this.pushBridge(l); } catch (e) { if (l.why !== e.message) { l.why = e.message; this.st.log('ML-Remote Link: ' + e.message); } } } }
 
   // ----- Befehle -----
   on(l, m) {
     if (m.t === 'ping') return this.st.send(l, { t: 'pong' });
+    if (m.t === 'bridge') { l.brId = String(m.id || '').slice(0, 60); l.br = m.on ? String(m.radio || '') : ''; l.brLast = ''; this.push(l); return this.pushBridge(l); }
     const rig = this.rig(l); if (!rig) throw new Error('Kein Radio gewählt – ML-Remote im Browser öffnen');
     const r = rig.radio;
     if (m.t === 'ptt') return this.ptt(l, rig, !!m.on, !!m.hb, !!m.audio);
@@ -99,8 +108,12 @@ class LinkHub {
     if (rig.tx && !rig.cwDone()) { this.st.send(l, { t: 'pttNo' }); throw new Error('Es wird bereits gesendet'); }
     if (rig.txBlock === l.user.name) rig.txBlock = '';
     if (audio && rig.rade.on_) { this.st.send(l, { t: 'pttNo' }); throw new Error('Ton aus dem Logprogramm ist in RADE nicht möglich'); }
+    if (rig.bridge && rig.radio.programAudio) {   // echtes Flex an der Bridge: Der Sendestrom muss vor PTT stehen
+      if (audio && !rig.radio.daxTx) return rig.radio.programAudio(true).then(() => this.ptt(l, rig, true, false, true), (e) => { this.st.send(l, { t: 'pttNo' }); throw e; });
+      rig.radio.programAudio(audio).catch(() => {});
+    }
     if (!rig.key(l, 'voice')) return this.st.send(l, { t: 'pttNo' });
-    rig.tx.link = l; rig.tx.la = audio; if (audio) return;
+    rig.tx.link = l; rig.tx.la = audio; if (audio || rig.bridge) return;
     // In SSB/AM/FM kommt der Ton vom Mikrofon im Browser: von der Sitzung, die zuhört, sonst von der zuletzt geöffneten
     if (rig.rade.on_ || PHONE.test(modeOut((r => r ? r.mode : '')(rig.txSlice())))) {
       const c = rig.clients().filter(x => x.user.name === l.user.name && x.ws.readyState === 1), x = c.filter(y => y.audio).pop() || c.pop();

@@ -13,5 +13,5 @@ rm -rf "$A/node_modules/audify/src" "$A/node_modules/audify/vendor"; find "$A/no
 cp "$NODE_EXE" "$S/node/node.exe"; cp LIESMICH.md build/tray/ml-remote.ico "$S/"
 (cd build/tray && mcs -target:winexe -platform:anycpu -sdk:4.5 -langversion:6 -win32icon:ml-remote.ico -r:System.Windows.Forms.dll -r:System.Drawing.dll -out:"$S/ML-Remote.exe" Tray.cs)
 (cd build && makensis -V2 installer.nsi)
-(cd link/src && mcs -target:winexe -platform:anycpu -sdk:4.5 -langversion:6 -win32icon:ml-remote.ico -resource:ml-remote.ico,ml-remote.ico -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Web.Extensions.dll -r:System.Security.dll -out:../ML-Remote-Link.exe Program.cs Gateway.cs Ports.cs WinKey.cs FlexCat.cs UsbSerial.cs Audio.cs)
+bash link/build.sh
 cp LICENSE link/LICENSE.txt; (cd link && makensis -V2 installer.nsi)

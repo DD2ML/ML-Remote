@@ -15,7 +15,7 @@ const { listDevices } = require('./radios/soundcard');
 const { nativeRequire } = require('./native');
 
 const voice = require('./voice');
-const VERSION = '1.9.51'; process.env.MLR_VERSION = VERSION;
+const VERSION = '1.9.53'; process.env.MLR_VERSION = VERSION;
 const PUBLIC = path.join(__dirname, '..', 'public');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon' };
 
@@ -377,7 +377,7 @@ function attachWs(server) {
     if (origin) { try { if (new URL(origin).host !== req.headers.host && !req.headers['x-forwarded-host']) return sock.destroy(); } catch { return sock.destroy(); } }
     const user = sessionUser(req);
     if (!user) { sock.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); return sock.destroy(); }
-    wss.handleUpgrade(req, sock, head, (ws) => url.searchParams.get('link') === '1' ? station.links.add(ws, user, clientIp(req)) : station.addClient(ws, user, clientIp(req)));
+    wss.handleUpgrade(req, sock, head, (ws) => url.searchParams.get('link') === '1' ? station.links.add(ws, user, clientIp(req)) : url.searchParams.get('bridge') === '1' ? station.bridges.add(ws, user, clientIp(req)) : station.addClient(ws, user, clientIp(req)));
   });
 }
 

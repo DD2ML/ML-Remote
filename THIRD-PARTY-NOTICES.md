@@ -10,6 +10,7 @@ ML-Remote steht unter der GPLv3 (siehe `LICENSE`). Darin enthalten oder mitgelie
 | [rade_c](https://github.com/freedv/rade_c), [radae](https://github.com/drowe67/radae) | RADE V2, `native/rade` | BSD-2-Clause, `native/rade/LICENSE-rade_c.txt`, `LICENSE-radae.txt` |
 | [freedv-backend](https://github.com/freedv/freedv-backend) | Rufzeichen in RADE, `native/rade/text` | BSD-2-Clause, `native/rade/LICENSE-freedv-backend.txt` |
 | [Opus](https://opus-codec.org) | Sprachcodec, in `mlr-rade` und `audify` | BSD-3-Clause, `native/rade/LICENSE-opus.txt` |
+| [Concentus](https://github.com/lostromb/concentus) (Fassung von 2017, Fehlerkorrektur aus #67 übernommen) | Opus-Dekoder in ML-Remote Link, `link/opus` | BSD-3-Clause, `link/Opus-Lizenz.txt` |
 | [RtAudio](https://github.com/thestk/rtaudio) | Soundkarte, in `audify` | MIT-ähnlich, `licenses/LICENSE-rtaudio.txt` |
 | [Node.js](https://nodejs.org) | Laufzeit im Installer | MIT u. a., `licenses/LICENSE-nodejs.txt` |
 | npm-Pakete (audify, serialport, selfsigned, ws und deren Abhängigkeiten) | siehe `package-lock.json` | MIT, ISC, BSD, Apache-2.0 u. a., Texte in den Paketordnern unter `node_modules` |

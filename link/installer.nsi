@@ -2,7 +2,7 @@
 !include "MUI2.nsh"
 !include "x64.nsh"
 !define APP "ML-Remote Link"
-!define VERSION "1.1.0"
+!define VERSION "1.2.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ML-Remote Link"
 Name "${APP} ${VERSION}"
 OutFile "ML-Remote-Link-Setup-${VERSION}.exe"
@@ -57,7 +57,10 @@ Section "!$(SMain)" S1
   SetOutPath "$INSTDIR"
   File "ML-Remote-Link.exe"
   File "LIESMICH.txt"
-  File "LICENSE.txt"
+  File "Opus-Lizenz.txt"
+  ; Radio im Netz bereitstellen: Maestro/AetherSDR müssen diesen PC erreichen
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="ML-Remote Link"'
+  nsExec::Exec 'netsh advfirewall firewall add rule name="ML-Remote Link" dir=in action=allow program="$INSTDIR\ML-Remote-Link.exe" enable=yes profile=private,domain'
   SetShellVarContext all
   Delete "$SMSTARTUP\ML-Remote Link.lnk"
   CreateDirectory "$SMPROGRAMS\ML-Remote Link"
@@ -89,7 +92,8 @@ Section "Uninstall"
   RMDir /r "$SMPROGRAMS\ML-Remote Link"
   Delete "$INSTDIR\ML-Remote-Link.exe"
   Delete "$INSTDIR\LIESMICH.txt"
-  Delete "$INSTDIR\LICENSE.txt"
+  Delete "$INSTDIR\Opus-Lizenz.txt"
+  nsExec::Exec 'netsh advfirewall firewall delete rule name="ML-Remote Link"'
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKLM "${UNINSTKEY}"

@@ -489,5 +489,31 @@ Das Gateway fragt alle 5 Minuten selbst einen NTP-Server ab (Einstellungen → S
 - Knöpfe im Reiter Flex sowie AGC, NB, NR, ANF und APF: Ein Klick geht nicht mehr verloren, wenn in diesem Moment eine Meldung vom Radio kommt.
 - RADE: Bleibt ein RST-Feld leer, wird beim Loggen 59 eingetragen (vorher 599).
 
+## Neu in 1.9.52
+- **Radio für Maestro und AetherSDR an einem anderen Ort** (Bridge, mit ML-Remote Link ab 1.2.0): Link zeigt ein Radio dieser Station als FlexRadio im Netz des Link-PCs an. Dafür muss niemand ML-Remote im Browser öffnen, und die Station braucht weder VPN noch eine weitere Portfreigabe.
+  - Geht mit K3S, IC-7300, FT-2000, FT-710 und FlexRadio. Eine eigene IP für die Flex-Emulation ist dafür nicht nötig.
+  - Das Radio ist erst belegt, wenn sich Maestro oder AetherSDR verbindet. Wer zuerst kommt, bekommt es. Im Browser steht dann „belegt: Maestro (Benutzer)“. Reißt die Leitung ab, bleibt es 30 Sekunden reserviert. Ein Admin kann es mit „Kontrolle übernehmen“ jederzeit zurückholen.
+  - Datenmenge, in Link einstellbar: „Sparsam“ etwa 150 kbit/s, „Nur Ton“ etwa 80 kbit/s, „Voll“ 1 bis 3 Mbit/s. Wird die Leitung zu langsam, entfällt zuerst das Spektrum, dann der Wasserfall.
+  - Senderecht, Bandgrenzen, Antennenvorgabe, Interlock, SWR-Schutz, Zeitlimit und Leistungsgrenze bei Endstufe auf Operate gelten auch hier. Bricht die Leitung ab, endet das Senden sofort, spätestens nach 2 Sekunden.
+  - FlexRadio: ML-Remote belegt dabei keinen eigenen Bedien-Platz. Wer das Flex im Browser nur mithört, hat solange weder Ton noch Spektrum. DAX geht nur mit „Voll“.
+  - Nicht geprüft: SmartSDR für Windows.
+
+## Neu in 1.9.53
+- **Eigener Reiter für K3S, FT-2000, IC-7300 und FT-710** mit den Gruppen Empfang, Filter, Senden und CW. Er zeigt immer den Stand des Radios, auch wenn dort gedreht wird. AGC, NB, NR, RIT und RF-Gain bleiben im Reiter „Radio“.
+  - Empfang: Preamp, Abschwächer, Squelch, Stärke von NB und NR, beim FT-2000 der Roofing-Filter, beim IC-7300 IP+.
+  - Filter: Lage bzw. Twin PBT (IC-7300), Notch automatisch und von Hand, Filterwahl (K3S), Contour (FT-2000, FT-710), APF (FT-710).
+  - Senden: Mikrofon, Kompressor, Tuner. „Abstimmen“ sendet und verlangt deshalb das Senderecht. CW: Tonhöhe und BK-IN.
+  - K3S: NR-Stärke und Frequenz des Notch von Hand gehen nur am Gerät. Tonhöhe und BK-IN-Verzögerung werden nur angezeigt.
+- **VOX und Monitor** sind an diesen vier Radios immer aus: ML-Remote schaltet beides ab, sobald jemand die Kontrolle übernimmt. Auch Maestro kann VOX dort nicht einschalten. Beim K3S bleibt beides in CW und FSK, weil er VOX dort zum Senden braucht und der Monitor der Mithörton ist.
+- **Einstellungen je Benutzer und Radio, auch beim Flex.** Gesetzt werden sie beim Wechsel von Betriebsart oder Band und beim Übernehmen der Kontrolle, nie beim Senden. Ohne gespeicherten Wert bleibt das Radio, wie es ist.
+  - Je Betriebsart: Filterbreite, AGC, NB, NR, automatischer Notch, Kompressor. LSB und USB zählen als eine Betriebsart (SSB), ebenso CW und CW-R.
+  - Je Band: Preamp und Abschwächer, beim Flex der RF-Gain des Panadapters.
+  - Gespeichert in `radioprefs.json`, auch in der Sicherung. Bedient jemand das Radio über Maestro oder die Bridge, wird nichts davon gesetzt.
+- **FT8/FT4: Wasserfall des Empfangstons.** Solange FT8, FT4 oder FT2 läuft, zeigt der untere Teil 0 bis 3000 Hz in voller Breite mit Tonskala, den Marken RX (grün) und TX (rot) und einer Linie mit Uhrzeit je Zeitschlitz. Klick setzt den TX-Ton, Umschalt + Klick den RX-Ton. Das Spektrum darüber stimmt wie bisher das Radio ab.
+- In FT8, FT4 und FT2 ist das Filter immer 3 kHz breit (FT-2000 in PKT-U 2,4 kHz), NR und Notch sind aus. Die gespeicherten Werte kommen danach zurück.
+- **FT2** neben FT8 und FT4: Zeitschlitze von 3,75 s, nach den Werten von Decodium. Log und ADIF: MODE=MFSK, SUBMODE=FT2.
+  - Frequenzen in MHz: 1,843 · 3,578 · 5,360 · 7,052 · 10,144 · 14,084 · 18,108 · 21,144 · 24,923 · 28,184 · 50,316.
+  - FT2 braucht etwa 3 dB mehr Signal als FT4. Die Uhr muss stimmen.
+
 ## Lizenz
 ML-Remote steht unter der GNU General Public License, Version 3. Quelltext: https://github.com/DD2ML/ML-Remote. Lizenztext und Hinweise zu verwendeten Komponenten liegen im Ordner `app` (`LICENSE`, `THIRD-PARTY-NOTICES.md`).

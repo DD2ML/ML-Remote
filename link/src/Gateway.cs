@@ -26,7 +26,7 @@ namespace MLLink
         // Ton aus dem Logprogramm: eingeschaltet und wird gerade abgehört
         public bool AudioOn; public Func<bool> AudioLive = () => false; DateTime lastOn = DateTime.MinValue, quietT;
         public Net State = Net.Off; public string Why = "", Version = "";
-        public event Action Changed, StateChanged; public event Action<string> Log; public event Action<string> Notice; public event Action<Dictionary<string, object>> Qso;
+        public event Action Changed, StateChanged; public event Action<string> Log; public event Action<string> Notice; public event Action<Dictionary<string, object>> Qso, BridgeMsg;
         readonly Timer beat;
         public Gateway() { beat = new Timer(x => { bool p; lock (lk) p = ptt; if (p) Send("ptt", "on", true, "hb", true); }, null, 300, 300); GC.KeepAlive(beat); }
         void Say(string s) { if (Log != null) Log(s); }
@@ -77,11 +77,21 @@ namespace MLLink
         {
             using (var s = new StreamReader(a.GetResponseStream(), Encoding.UTF8)) try { return Js().Deserialize<Dictionary<string, object>>(s.ReadToEnd()) ?? new Dictionary<string, object>(); } catch (ArgumentException) { throw new Exception(T.L("Unter dieser Adresse antwortet kein ML-Remote", "No ML-Remote at this address")); }
         }
+        ClientWebSocket NewSocket() { var ws = new ClientWebSocket(); var c = new CookieContainer(); foreach (Cookie k in jar.GetCookies(new Uri(url))) c.Add(new Cookie(k.Name, k.Value, "/", new Uri(url).Host)); ws.Options.Cookies = c; return ws; }
+        // Weitere Verbindung für die Bridge, mit derselben Anmeldung
+        public ClientWebSocket Dial(string q)
+        {
+            if (State == Net.Off || State == Net.BadLogin || jar == null || url == "") return null; var ws = NewSocket(); try { ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(5); if (!ws.ConnectAsync(new Uri("ws" + url.Substring(4) + "/ws?" + q), CancellationToken.None).Wait(8000)) throw new TimeoutException(T.L("Keine Antwort vom Gateway", "No answer from the gateway")); return ws; } catch (Exception) { ws.Abort(); ws.Dispose(); throw; }
+        }
+        public static string Quote(string s) { return Js().Serialize(s ?? ""); }
+        public static Dictionary<string, object> Parse(string s) { return Js().Deserialize<Dictionary<string, object>>(s); }
+        public bool Old { get { return State == Net.Online && Cmp(Version, "1.9.52") < 0; } }
+        public void SendBridge(string id, bool on, string radio) { if (State == Net.Online && !Old) Send("bridge", "id", id, "on", on, "radio", radio); }
+        public void Hint(string s) { Say(s); if (Notice != null) Notice(s); }
         void Socket(int id)
         {
-            using (var ws = new ClientWebSocket()) using (var stop = new CancellationTokenSource())
+            using (var ws = NewSocket()) using (var stop = new CancellationTokenSource())
             {
-                var c = new CookieContainer(); foreach (Cookie k in jar.GetCookies(new Uri(url))) c.Add(new Cookie(k.Name, k.Value, "/", new Uri(url).Host)); ws.Options.Cookies = c;
                 if (!ws.ConnectAsync(new Uri("ws" + url.Substring(4) + "/ws?link=1"), stop.Token).Wait(10000)) throw new TimeoutException(T.L("Keine Antwort vom Gateway", "No answer from the gateway"));
                 var q = new BlockingCollection<object>(); outq = q; DateTime rx = DateTime.UtcNow; Set(Net.Online, "");
                 var snd = new Thread(() =>
@@ -141,6 +151,7 @@ namespace MLLink
                     if (Changed != null) Changed(); break;
                 case "pttNo": lock (lk) ptt = false; if (Changed != null) Changed(); break;
                 case "notice": Say("Gateway: " + Str(m, "text")); if (Notice != null) Notice(Str(m, "text")); break;
+                case "bridge": if (BridgeMsg != null) BridgeMsg(m); break;
                 case "qso": if (Qso != null) Qso(m); break;
             }
         }

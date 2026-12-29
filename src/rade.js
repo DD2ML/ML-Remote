@@ -93,7 +93,7 @@ class Rade {
     if (this.job) rig.unkey(reason || 'RADE aus');
     this.on_ = false; clearInterval(this.iv); this.detach(); this.close(); this.clearRx(); this.call = ''; this.repSync();
     try { if (r && r.ftxStop) r.ftxStop(); } catch {}
-    rig.log('RADE beendet' + (reason ? ` (${reason})` : '')); this.push(); rig.pushRadios();
+    rig.log('RADE beendet' + (reason ? ` (${reason})` : '')); this.push(); rig.pushRadios(); if (rig.prefs) rig.prefs.resumed();
   }
   reconnected() {
     if (!this.on_) return; clearTimeout(this.recT);

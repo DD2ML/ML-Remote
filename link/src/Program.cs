@@ -17,14 +17,14 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("ML-Remote Link")]
 [assembly: AssemblyProduct("ML-Remote Link")]
 [assembly: AssemblyCompany("DD2ML")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace MLLink
 {
     class Settings
     {
-        public string Url = "", User = "", Pass = "", UdpHost = "127.0.0.1", UdpFormat = "N1MM"; public bool Udp, Audio; public string AudioProg = ""; public int AudioLevel = 100; public int UdpPort = 12060; public List<PortCfg> Ports = new List<PortCfg>();
+        public string Url = "", User = "", Pass = "", UdpHost = "127.0.0.1", UdpFormat = "N1MM"; public bool Udp, Audio, Bridge; public string BridgeRadio = "", BridgeName = "", BridgeIp = "", BridgeMode = "eco"; public string AudioProg = ""; public int AudioLevel = 100; public int UdpPort = 12060; public List<PortCfg> Ports = new List<PortCfg>();
         static string Dir { get { return Environment.GetEnvironmentVariable("MLLINK_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ML-Remote Link"); } }
         static string FileName { get { return Path.Combine(Dir, "settings.json"); } }
         public static Settings Load() { try { return new JavaScriptSerializer().Deserialize<Settings>(File.ReadAllText(FileName, Encoding.UTF8)) ?? new Settings(); } catch (Exception) { return new Settings(); } }
@@ -37,20 +37,22 @@ namespace MLLink
     // Alles ohne Fenster
     class Core
     {
-        public readonly Settings Cfg; public readonly Gateway Gw = new Gateway(); public readonly ProgramAudio Au = new ProgramAudio(); public readonly List<LogPort> Ports = new List<LogPort>();
+        public readonly Settings Cfg; public readonly Gateway Gw = new Gateway(); public readonly ProgramAudio Au = new ProgramAudio(); public readonly Bridge Br; public readonly List<LogPort> Ports = new List<LogPort>();
         public event Action Changed; public event Action<string> Notice; public event Action<string> Line; public string UdpState = "";
         readonly StringBuilder full = new StringBuilder(); readonly HashSet<string> seen = new HashSet<string>(), unknown = new HashSet<string>(); public bool Verbose;
         public Core(Settings s)
         {
             Cfg = s; Gw.Log += Add; Gw.Notice += t => { if (Notice != null) Notice(t); }; Gw.StateChanged += Fire; Gw.Qso += Udp; Au.Log += Add; Au.Changed += Fire; Au.Block += Gw.AudioBlock; Gw.AudioLive = () => Au.Live;
+            Br = new Bridge(Gw); Br.Log += Add; Br.Changed += Fire;
             Gw.Changed += () => { LogPort[] a; lock (Ports) a = Ports.ToArray(); foreach (var p in a) p.RigChanged(); Fire(); };
         }
         void Fire() { if (Changed != null) Changed(); }
-        public void Start() { Audio(); Gw.Start(Cfg.Url, Cfg.User, Cfg.GetPass()); foreach (var p in Cfg.Ports) Open(p); }
+        public void SetBridge() { Br.Set(Cfg.Bridge, Cfg.BridgeRadio, Cfg.BridgeIp, Cfg.BridgeMode); }
+        public void Start() { Audio(); SetBridge(); Gw.Start(Cfg.Url, Cfg.User, Cfg.GetPass()); foreach (var p in Cfg.Ports) Open(p); }
         public void Audio() { Gw.AudioOn = Cfg.Audio; Au.Gain = Math.Max(0, Math.Min(200, Cfg.AudioLevel)) / 100f; if (Cfg.Audio) Au.Start(Cfg.AudioProg); else Au.Stop(); }
         public void Open(PortCfg c) { var p = new LogPort(c, Gw, Add, Cat); p.Changed += Fire; lock (Ports) Ports.Add(p); p.Start(); }
         public void Close(int id) { LogPort p; lock (Ports) { p = Ports.Find(x => x.Cfg.Id == id); Ports.Remove(p); } if (p != null) p.Stop(); }
-        public void Stop() { LogPort[] a; lock (Ports) { a = Ports.ToArray(); Ports.Clear(); } foreach (var p in a) p.Stop(); Usb.Server.Stop(); Au.Stop(); Gw.Stop(); }
+        public void Stop() { LogPort[] a; lock (Ports) { a = Ports.ToArray(); Ports.Clear(); } foreach (var p in a) p.Stop(); Usb.Server.Stop(); Au.Stop(); Br.Stop(); Gw.Stop(); }
         void Udp(Dictionary<string, object> m)
         {
             if (!Cfg.Udp) return; string call = Gateway.Str(m, "call");
@@ -76,7 +78,7 @@ namespace MLLink
 
     static class Program
     {
-        public const string VERSION = "1.1.0";
+        public const string VERSION = "1.2.0";
         [STAThread]
         static void Main(string[] args)
         {
@@ -87,7 +89,7 @@ namespace MLLink
             bool first; using (var m = new Mutex(true, "ML-Remote-Link", out first))
             {
                 if (!first) { MessageBox.Show(T.L("ML-Remote Link läuft bereits (Symbol neben der Uhr).", "ML-Remote Link is already running (icon next to the clock)."), "ML-Remote Link"); return; }
-                Application.Run(new Tray(Array.IndexOf(args, "--tray") >= 0)); GC.KeepAlive(m);
+                Application.Run(new Tray()); GC.KeepAlive(m);
             }
         }
         // Ohne Fenster, nur für die Entwicklung
@@ -97,15 +99,27 @@ namespace MLLink
 
     class Tray : ApplicationContext
     {
-        readonly Core core; readonly NotifyIcon ni; readonly MainForm f; DateTime tipT = DateTime.MinValue; string tip = "";
-        public Tray(bool hidden)
+        readonly Core core; readonly NotifyIcon ni; readonly MainForm f; DateTime tipT = DateTime.MinValue; string tip = ""; readonly ContextMenuStrip left = new ContextMenuStrip();
+        public Tray()
         {
             core = new Core(Settings.Load()); f = new MainForm(core); var h = f.Handle; GC.KeepAlive(h);
             ni = new NotifyIcon { Icon = f.Icon, Text = "ML-Remote Link", Visible = true }; var menu = new ContextMenuStrip();
-            menu.Items.Add(T.L("Öffnen", "Open"), null, (s, e) => Open()); menu.Items.Add(T.L("Beenden", "Exit"), null, (s, e) => Quit()); ni.ContextMenuStrip = menu; ni.DoubleClick += (s, e) => Open();
+            menu.Items.Add(T.L("Öffnen", "Open"), null, (s, e) => Open()); menu.Items.Add(T.L("Beenden", "Exit"), null, (s, e) => Quit()); ni.ContextMenuStrip = menu;
+            // Linksklick: Liste der Radios, Fenster öffnen, Programm beenden
+            left.ShowCheckMargin = true; left.ShowImageMargin = false; ni.MouseUp += (s, e) => { if (e.Button == MouseButtons.Left) ShowLeft(); };
             core.Changed += () => f.Ui(Status);
             core.Notice += t => f.Ui(() => { if (tip == t && (DateTime.Now - tipT).TotalSeconds < 20) return; tip = t; tipT = DateTime.Now; ni.ShowBalloonTip(4000, "ML-Remote Link", t, ToolTipIcon.Warning); });
-            f.Quit = Quit; core.Start(); Status(); if (!hidden || core.Cfg.Url == "") Open();
+            f.Quit = Quit; core.Start(); Status(); if (core.Cfg.Url == "") Open();
+        }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+        void ShowLeft()
+        {
+            left.Items.Clear(); var l = f.RadioItems();
+            foreach (var r in l) { string id = r.Id, name = r.Name; var it = new ToolStripMenuItem(r.Text.Replace("&", "&&")) { Checked = core.Cfg.Bridge && id == core.Cfg.BridgeRadio }; it.Click += (s, e) => f.PickRadio(id, name); left.Items.Add(it); }
+            if (l.Count == 0) left.Items.Add(new ToolStripMenuItem(T.L("Keine Verbindung zu ML-Remote", "Not connected to ML-Remote")) { Enabled = false });
+            left.Items.Add(new ToolStripSeparator()); left.Items.Add(T.L("Öffnen", "Open"), null, (s, e) => Open()); left.Items.Add(T.L("Schließen", "Close"), null, (s, e) => Quit());
+            try { SetForegroundWindow(left.Handle); } catch (Exception) { }     // sonst klappt die Liste nicht zu, wenn man daneben klickt
+            left.Show(Cursor.Position, ToolStripDropDownDirection.AboveLeft);
         }
         void Open() { f.Show(); if (f.WindowState == FormWindowState.Minimized) f.WindowState = FormWindowState.Normal; f.Activate(); }
         void Status() { string s = "ML-Remote Link – " + f.StateText(); ni.Text = s.Length > 63 ? s.Substring(0, 63) : s; }
@@ -117,13 +131,17 @@ namespace MLLink
         readonly Core core; public Action Quit; public bool Really; LogForm logf; string shown = "";
         readonly TextBox url = new TextBox(), user = new TextBox(), pass = new TextBox(), uh = new TextBox(); readonly Label state = new Label(), rig = new Label(), drv = new Label(), us = new Label(); readonly Button con = new Button(), page = new Button();
         readonly ListView list = new ListView(); readonly CheckBox udp = new CheckBox(); readonly NumericUpDown up = new NumericUpDown(); readonly ComboBox uf = new ComboBox(), ap = new ComboBox(); readonly CheckBox au = new CheckBox(); readonly TrackBar al = new TrackBar(); readonly Label alt = new Label(), ast = new Label(); readonly Meter am = new Meter(); bool setting;
+        readonly CheckBox br = new CheckBox(); readonly ComboBox bro = new ComboBox(), bn = new ComboBox(), bm = new ComboBox(); readonly Label bs = new Label(); string bshown = "";
         const string DOTS = "••••••••";
         public MainForm(Core c)
         {
-            core = c; Text = "ML-Remote Link " + Program.VERSION; Icon = Program.AppIcon(); Font = new Font("Segoe UI", 9.5f); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(680, 690); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
+            core = c; Text = "ML-Remote Link " + Program.VERSION; Icon = Program.AppIcon(); Font = new Font("Segoe UI", 9.5f); AutoScaleDimensions = new SizeF(96, 96); AutoScaleMode = AutoScaleMode.Dpi; ClientSize = new Size(680, 814); FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; StartPosition = FormStartPosition.CenterScreen;
             int y = 14; Head(T.L("ML-Remote", "ML-Remote"), y);
             Lab(T.L("Adresse", "Address"), 16, y + 30); url.SetBounds(100, y + 27, 270, 26); Lab(T.L("Benutzer", "User"), 16, y + 62); user.SetBounds(100, y + 59, 100, 26); Lab(T.L("Passwort", "Password"), 212, y + 62); pass.SetBounds(282, y + 59, 88, 26); pass.UseSystemPasswordChar = true;
             Put(con, T.L("Verbinden", "Connect"), 386, y + 58, 120, Connect); state.SetBounds(386, y + 30, 280, 24); rig.SetBounds(16, y + 94, 650, 24); rig.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold); y += 136;
+            Head(T.L("Radio im Netz bereitstellen", "Provide a radio in the network"), y); br.SetBounds(16, y + 28, 640, 24); br.Text = T.L("Als Flex im Netz dieses PCs anzeigen (Maestro, AetherSDR)", "Show as a Flex in this PC's network (Maestro, AetherSDR)");
+            Lab("Radio", 16, y + 62); bro.SetBounds(100, y + 59, 220, 26); Lab(T.L("Netzwerk", "Network"), 336, y + 62); bn.SetBounds(410, y + 59, 256, 26); Lab(T.L("Datenmenge", "Data volume"), 16, y + 94); bm.SetBounds(100, y + 91, 220, 26); bs.SetBounds(336, y + 94, 330, 24); bs.AutoEllipsis = true; foreach (var x in new[] { bro, bn, bm }) x.DropDownStyle = ComboBoxStyle.DropDownList;
+            bm.Items.AddRange(new object[] { T.L("Sparsam (LTE)", "Economical (LTE)"), T.L("Nur Ton, ohne Spektrum", "Audio only, no spectrum"), T.L("Voll (DSL/Kabel)", "Full (DSL/cable)") }); y += 130;
             Head(T.L("Ports für Logprogramme", "Ports for logging programs"), y); list.SetBounds(16, y + 28, 650, 116); list.View = View.Details; list.FullRowSelect = true; list.MultiSelect = false; list.HideSelection = false; list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
             list.Columns.Add("Name", 150); list.Columns.Add(T.L("Art", "Type"), 70); list.Columns.Add(T.L("Protokoll", "Protocol"), 110); list.Columns.Add(T.L("Zustand", "Status"), 298); list.DoubleClick += (s, e) => Edit();
             Put(new Button(), T.L("Hinzufügen …", "Add …"), 16, y + 152, 120, Add); Put(new Button(), T.L("Ändern …", "Edit …"), 144, y + 152, 110, Edit); Put(new Button(), T.L("Löschen", "Delete"), 262, y + 152, 100, Del);
@@ -133,12 +151,15 @@ namespace MLLink
             Head("UDP-Logging", y); udp.SetBounds(16, y + 28, 640, 24); udp.Text = T.L("Jedes neue QSO aus ML-Remote per UDP weitergeben, z. B. an HamAward", "Send every new QSO logged in ML-Remote by UDP, e.g. to HamAward");
             Lab(T.L("Empfänger", "Receiver"), 16, y + 62); uh.SetBounds(100, y + 59, 130, 26); Lab("Port", 242, y + 62); up.SetBounds(278, y + 59, 76, 26); up.Minimum = 1; up.Maximum = 65535; Lab("Format", 370, y + 62); uf.SetBounds(426, y + 59, 90, 26); uf.DropDownStyle = ComboBoxStyle.DropDownList; uf.Items.AddRange(new object[] { "N1MM", "WSJT-X" }); us.SetBounds(16, y + 90, 640, 22); y += 120;
             Put(new Button(), T.L("Protokoll …", "Log …"), 16, y, 110, () => { if (logf == null || logf.IsDisposed) logf = new LogForm(core); logf.Show(); logf.Activate(); }); Put(new Button(), T.L("Beenden", "Exit"), 556, y, 110, () => Quit());
-            Controls.AddRange(new Control[] { url, user, pass, state, rig, list, drv, udp, uh, up, uf, us, au, ap, al, alt, am, ast });
-            setting = true; url.Text = c.Cfg.Url; user.Text = c.Cfg.User; pass.Text = c.Cfg.Pass == "" ? "" : DOTS; udp.Checked = c.Cfg.Udp; uh.Text = c.Cfg.UdpHost; up.Value = Math.Max(1, Math.Min(65535, c.Cfg.UdpPort)); uf.SelectedItem = c.Cfg.UdpFormat == "WSJT-X" ? "WSJT-X" : "N1MM"; au.Checked = c.Cfg.Audio; al.Value = Math.Max(0, Math.Min(200, c.Cfg.AudioLevel)); alt.Text = al.Value + " %"; if (c.Cfg.AudioProg != "") { ap.Items.Add(c.Cfg.AudioProg); ap.SelectedIndex = 0; } setting = false;
+            Controls.AddRange(new Control[] { url, user, pass, state, rig, list, drv, udp, uh, up, uf, us, au, ap, al, alt, am, ast, br, bro, bn, bm, bs });
+            setting = true; url.Text = c.Cfg.Url; user.Text = c.Cfg.User; pass.Text = c.Cfg.Pass == "" ? "" : DOTS; udp.Checked = c.Cfg.Udp; uh.Text = c.Cfg.UdpHost; up.Value = Math.Max(1, Math.Min(65535, c.Cfg.UdpPort)); uf.SelectedItem = c.Cfg.UdpFormat == "WSJT-X" ? "WSJT-X" : "N1MM"; au.Checked = c.Cfg.Audio; al.Value = Math.Max(0, Math.Min(200, c.Cfg.AudioLevel)); alt.Text = al.Value + " %"; if (c.Cfg.AudioProg != "") { ap.Items.Add(c.Cfg.AudioProg); ap.SelectedIndex = 0; } br.Checked = c.Cfg.Bridge; bm.SelectedIndex = c.Cfg.BridgeMode == "audio" ? 1 : c.Cfg.BridgeMode == "full" ? 2 : 0; FillNet(); setting = false;
+            EventHandler sb = (s, e) => SaveBridge(); br.CheckedChanged += sb; bro.SelectedIndexChanged += sb; bn.SelectedIndexChanged += sb; bm.SelectedIndexChanged += sb; bn.DropDown += (s, e) => { setting = true; FillNet(); setting = false; };
             ap.DropDown += (s, e) => Programs(); ap.SelectedIndexChanged += (s, e) => SaveAudio(); au.CheckedChanged += (s, e) => SaveAudio(); al.ValueChanged += (s, e) => { alt.Text = al.Value + " %"; if (setting) return; core.Cfg.AudioLevel = al.Value; core.Au.Gain = al.Value / 100f; dirty = true; };
             var mt = new System.Windows.Forms.Timer { Interval = 60 }; mt.Tick += (s, e) => { if (Visible) am.Put(core.Au.TakePeak()); }; mt.Start();
             EventHandler su = (s, e) => SaveUdp(); udp.CheckedChanged += su; up.ValueChanged += su; uf.SelectedIndexChanged += su; uh.Leave += su; AcceptButton = con;
             pass.Enter += (s, e) => { if (pass.Text == DOTS) pass.Text = ""; }; pass.Leave += (s, e) => { if (pass.Text == "" && core.Cfg.Pass != "") pass.Text = DOTS; };
+            // Kleiner Bildschirm: rollen statt abschneiden
+            Load += (s, e) => { var w = Screen.FromControl(this).WorkingArea; if (Height > w.Height) { AutoScroll = true; AutoScrollMinSize = new Size(0, ClientSize.Height); SetBounds(Left, w.Top, Width + SystemInformation.VerticalScrollBarWidth, w.Height); } };
             core.Changed += () => Ui(Render); FormClosing += (s, e) => { SaveUdp(); if (dirty) { dirty = false; Save(); } if (!Really && e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); } }; var t = new System.Windows.Forms.Timer { Interval = 2000 }; t.Tick += (s, e) => { Render(); if (dirty && Control.MouseButtons == MouseButtons.None) { dirty = false; Save(); } }; t.Start(); Render();
         }
         void Head(string t, int y) { Controls.Add(new Label { Text = t, AutoSize = true, Location = new Point(16, y), Font = new Font("Segoe UI", 10.5f, FontStyle.Bold) }); }
@@ -152,9 +173,9 @@ namespace MLLink
         void Render()
         {
             var g = core.Gw; bool on = g.State == Net.Online; state.Text = StateText(); state.ForeColor = on ? Color.SeaGreen : g.State == Net.BadLogin || g.State == Net.Error ? Color.Firebrick : SystemColors.ControlText; con.Text = g.State == Net.Off || g.State == Net.BadLogin ? T.L("Verbinden", "Connect") : T.L("Trennen", "Disconnect");
-            rig.Text = !on ? "" : !g.HasRadio ? T.L("Kein Radio verbunden. Bitte ML-Remote im Browser öffnen und ein Radio wählen.", "No radio connected. Open ML-Remote in the browser and select a radio.") :
+            rig.Text = !on ? "" : !g.HasRadio && core.Br.On ? T.L("Kein Radio aktiv. Die Ports folgen dem unten bereitgestellten Radio.", "No radio active. The ports follow the radio provided below.") : !g.HasRadio ? T.L("Kein Radio verbunden. Bitte ML-Remote im Browser öffnen und ein Radio wählen.", "No radio connected. Open ML-Remote in the browser and select a radio.") :
                 g.Radio + "   " + (g.FreqA / 1000m).ToString("0.00", CultureInfo.InvariantCulture) + " kHz  " + g.Mode + (g.Split ? "  Split " + (g.FreqB / 1000m).ToString("0.00", CultureInfo.InvariantCulture) : "") + (g.Rit ? "  RIT " + g.RitHz.ToString("+0;-0;0") : "") + (g.Xit ? "  XIT " + g.XitHz.ToString("+0;-0;0") : "") + (g.Tx ? "   TX" : "") + (g.Control ? "" : T.L("   nur Anzeige, keine Kontrolle", "   read only, no control"));
-            rig.ForeColor = g.Tx ? Color.Firebrick : SystemColors.ControlText;
+            RenderBridge(); rig.ForeColor = g.Tx ? Color.Firebrick : SystemColors.ControlText;
             LogPort[] a; lock (core.Ports) a = core.Ports.ToArray(); var sb = new StringBuilder(); foreach (var p in a) sb.Append(p.Cfg.Id).Append(p.Cfg.Name).Append(p.Cfg.Type).Append(p.Cfg.Proto).Append(p.Cfg.Line).Append(p.Status).Append('|');
             if (sb.ToString() != shown)
             {
@@ -175,6 +196,30 @@ namespace MLLink
         bool Save() { try { core.Cfg.Save(); return true; } catch (Exception e) { MessageBox.Show(this, e.Message, "ML-Remote Link"); return false; } }
         void SaveUdp() { if (setting) return; var c = core.Cfg; string h = uh.Text.Trim(); if (h == "") { h = "127.0.0.1"; uh.Text = h; } string f = (string)uf.SelectedItem; if (c.Udp == udp.Checked && c.UdpHost == h && c.UdpPort == (int)up.Value && c.UdpFormat == f) return; c.Udp = udp.Checked; c.UdpHost = h; c.UdpPort = (int)up.Value; c.UdpFormat = f; Save(); }
         bool dirty;
+        // ----- Bridge -----
+        public class Item { public string Id, Name, Text; public override string ToString() { return Text; } }
+        void FillNet()
+        {
+            string w = core.Cfg.BridgeIp; bn.Items.Clear(); bn.Items.Add(new Item { Id = "", Text = T.L("automatisch", "automatic") + (Bridge.DefaultIp() == "" ? "" : "  " + Bridge.DefaultIp()) }); foreach (var k in Bridge.Cards()) bn.Items.Add(new Item { Id = k.Ip, Text = k.ToString() }); int i = 0; for (int j = 1; j < bn.Items.Count; j++) if (((Item)bn.Items[j]).Id == w) i = j;
+            if (w != "" && i == 0) { bn.Items.Add(new Item { Id = w, Text = w + T.L("  (nicht verbunden)", "  (not connected)") }); i = bn.Items.Count - 1; } bn.SelectedIndex = i;
+        }
+        public List<Item> RadioItems()
+        {
+            var l = new List<Item>(); string w = core.Cfg.BridgeRadio; foreach (var r in core.Br.Radios) l.Add(new Item { Id = r.Id, Name = r.Name, Text = r.Name + (r.Mine ? "" : r.Off ? T.L("  (aus)", "  (off)") : r.By != "" ? T.L("  (belegt: ", "  (in use: ") + r.By + ")" : T.L("  (frei)", "  (free)")) }); if (w != "" && !l.Exists(x => x.Id == w)) l.Insert(0, new Item { Id = w, Name = core.Cfg.BridgeName, Text = core.Cfg.BridgeName });
+            return l;
+        }
+        // Radio aus der Liste am Symbol: wählen und bereitstellen
+        public void PickRadio(string id, string name) { var c = core.Cfg; if (c.Bridge && c.BridgeRadio == id) return; c.Bridge = true; c.BridgeRadio = id; c.BridgeName = name; setting = true; br.Checked = true; setting = false; Save(); core.SetBridge(); RenderBridge(); }
+        void RenderBridge()
+        {
+            var l = RadioItems(); string w = core.Cfg.BridgeRadio;
+            string k = w + "|" + string.Join("|", l); if (k != bshown && !bro.DroppedDown) { bshown = k; setting = true; bro.BeginUpdate(); bro.Items.Clear(); foreach (var x in l) bro.Items.Add(x); bro.SelectedIndex = l.FindIndex(x => x.Id == w); bro.EndUpdate(); setting = false; }
+            string s = core.Br.Status(); if (bs.Text != s) bs.Text = s; bs.ForeColor = core.Br.Bad ? Color.Firebrick : Color.SeaGreen;
+        }
+        void SaveBridge()
+        {
+            if (setting) return; var c = core.Cfg; c.Bridge = br.Checked; var r = bro.SelectedItem as Item; if (r != null) { c.BridgeRadio = r.Id; c.BridgeName = r.Name; } var n = bn.SelectedItem as Item; c.BridgeIp = n == null ? "" : n.Id; c.BridgeMode = bm.SelectedIndex == 1 ? "audio" : bm.SelectedIndex == 2 ? "full" : "eco"; Save(); core.SetBridge(); RenderBridge();
+        }
         // Programme mit Fenster; das gewählte bleibt in der Liste, auch wenn es gerade nicht läuft
         void Programs()
         {

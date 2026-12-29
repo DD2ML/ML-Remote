@@ -20,6 +20,7 @@ function interp(x, from, to) {
   const i = x <= FT_PC[1][from] ? 0 : 1, p = FT_PC[i], q = FT_PC[i + 1];
   return p[to] + (x - p[from]) * (q[to] - p[to]) / (q[from] - p[from]);
 }
+const to100 = (v) => Math.round(+v / 2.55), p3 = (v) => String(Math.round(v * 2.55)).padStart(3, '0');   // 0–255 <-> Prozent
 class FT2000 extends CatSerialRadio {
   constructor(cfg, dev) {
     super(cfg, dev);
@@ -32,13 +33,14 @@ class FT2000 extends CatSerialRadio {
     this.state.agcModes = ['off', 'fast', 'med', 'slow'];
     this.state.caps = { pan: false, cw: false, slices: false, voiceTx: true };
     this.state.slices = [{ idx: 0, freq: 14000000, mode: 'USB', filterLo: 0, filterHi: 0 }];
-    this.n = 0; this.canPower = true;
+    this.n = 0; this.canPower = true; this.usePanel('ft2000');
   }
   // Beim Senden: RM5 = Leistung (0–255 über die Maximalleistung), RM6 = SWR (Skala undokumentiert, Näherung)
   pollCmds() {
     const n = this.n++; if (this.state.tx) return (n % 8 === 0) ? 'FA;TX;RM5;RM6;PC;' : 'FA;TX;RM5;RM6;';
     // Zusätzlich für die Flex-Emulation (wie ML-Control): IF (RIT/XIT), PA/RA, DNF, Break-in, Split, Mikrofon, Kompressor, VOX, Lock, Tuner, Pitch
     if (n % 8 === 4) return 'FA;MD0;SM0;TX;IF;PA0;RA0;BC0;BI;FT;MG;PL;PR;VX;LK;AC;KP;SH0;NA0;';
+    if (n % 8 === 6) return 'FA;MD0;SM0;TX;SQ0;NL0;RL0;RF0;BP00;BP01;CO00;CO01;IS0;SD;';
     return (n % 8 === 0) ? 'FA;MD0;SM0;TX;PC;KS;NB0;NR0;GT0;RT;AG0;FB;AN0;' : (n % 4 === 0) ? 'FA;MD0;SM0;TX;AN0;' : 'FA;MD0;SM0;TX;';
   }
   unkeyCmd() { return 'TX0;'; }
@@ -64,18 +66,27 @@ class FT2000 extends CatSerialRadio {
       case 'RT': this.upd({ rit: v === '1' }); this.chg({ ritOn: v === '1' }); break;
       // IF ccc ffffffff ±oooo r x … (RIT-Ablage, RIT, XIT)
       case 'IF': if (v.length >= 18) { const off = parseInt(v.slice(12, 16), 10); const p = { ritOn: v[16] === '1', xitOn: v[17] === '1' }; if (!isNaN(off)) p.ritOffset = v[11] === '-' ? -off : off; this.chg(p); } break;
-      case 'PA': if (/^0\d/.test(v)) this.chg({ pre: +v[1] > 0, preLvl: Math.min(2, +v[1]) }); break;
-      case 'RA': if (/^0\d/.test(v)) this.chg({ att: +v[1] > 0, attLvl: Math.min(3, +v[1]) }); break;
-      case 'BC': if (/^0\d/.test(v)) this.chg({ notch: +v[1] > 0 }); break;
-      case 'BI': if (/^\d/.test(v)) this.chg({ qsk: +v[0] > 0 }); break;
+      case 'PA': if (/^0\d/.test(v)) this.chg({ pre: +v[1] > 0, preLvl: Math.min(2, +v[1]) }), this.xv({ pre: Math.min(2, +v[1]) }); break;
+      case 'RA': if (/^0\d/.test(v)) this.chg({ att: +v[1] > 0, attLvl: Math.min(3, +v[1]) }), this.xv({ att: Math.min(3, +v[1]) }); break;
+      case 'BC': if (/^0\d/.test(v)) this.chg({ notch: +v[1] > 0 }), this.xv({ anotch: +v[1] > 0 }); break;
+      case 'BI': if (/^\d/.test(v)) this.chg({ qsk: +v[0] > 0 }), this.xv({ qsk: +v[0] > 0 }); break;
       case 'FT': if (/^\d/.test(v)) this.chg({ split: v[0] === '1' }); break;
-      case 'MG': if (/^\d{3}/.test(v)) this.chg({ mic: Math.round(+v.slice(0, 3) * 60 / 255) }); break;
-      case 'PL': if (/^\d{3}/.test(v)) { this.cmpLvl = Math.round(+v.slice(0, 3) * 40 / 255); this.chg({ cmp: this.cmpOn ? this.cmpLvl : 0 }); } break;
-      case 'PR': if (/^\d/.test(v)) { this.cmpOn = v[0] === '1'; this.chg({ cmp: this.cmpOn ? (this.cmpLvl || 0) : 0 }); } break;
+      case 'MG': if (/^\d{3}/.test(v)) this.chg({ mic: Math.round(+v.slice(0, 3) * 60 / 255) }), this.xv({ mic: to100(v.slice(0, 3)) }); break;
+      case 'PL': if (/^\d{3}/.test(v)) { this.cmpLvl = Math.round(+v.slice(0, 3) * 40 / 255); this.chg({ cmp: this.cmpOn ? this.cmpLvl : 0 }); this.xv({ cmpL: to100(v.slice(0, 3)) }); } break;
+      case 'PR': if (/^\d/.test(v)) { this.cmpOn = v[0] === '1'; this.chg({ cmp: this.cmpOn ? (this.cmpLvl || 0) : 0 }); this.xv({ cmpOn: this.cmpOn }); } break;
       case 'VX': if (/^\d/.test(v)) this.chg({ vox: v[0] === '1' }); break;
       case 'LK': if (/^\d/.test(v)) this.chg({ lock: v[0] !== '0' }); break;
-      case 'AC': if (/^\d{3}/.test(v)) this.chg({ atu: +v[2] > 0 }); break;
-      case 'KP': if (/^\d{2}/.test(v)) this.chg({ pitch: 300 + +v.slice(0, 2) * 50 }); break;
+      case 'AC': if (/^\d{3}/.test(v)) this.chg({ atu: +v[2] > 0 }), this.xv({ atu: +v[2] > 0 }); break;
+      case 'KP': if (/^\d{2}/.test(v)) this.chg({ pitch: 300 + +v.slice(0, 2) * 50 }), this.xv({ pitch: 300 + +v.slice(0, 2) * 50 }); break;
+      // Gerätereiter
+      case 'SQ': if (/^0\d{3}$/.test(v)) this.xv({ sql: to100(v.slice(1)) }); break;
+      case 'NL': if (/^0\d{3}$/.test(v)) this.xv({ nbL: to100(v.slice(1)) }); break;
+      case 'RL': if (/^0\d{2}$/.test(v)) this.xv({ nrL: +v.slice(1) }); break;
+      case 'RF': if (/^0\d$/.test(v)) this.xv({ roof: +v[1] > 3 ? 0 : +v[1] }); break;   // 4–6 = AUTO, vom Radio gewählt
+      case 'BP': if (/^00\d{3}$/.test(v)) this.xv({ mnotch: +v.slice(2) > 0 }); else if (/^01\d{3}$/.test(v)) this.xv({ mnf: +v.slice(2) * 10 }); break;
+      case 'CO': if (/^00\d{2}$/.test(v)) this.xv({ cont: v.slice(2) === '01' }); else if (/^01\d{2}$/.test(v)) this.xv({ contF: +v.slice(2) * 100 }); break;
+      case 'IS': if (/^0[+-]\d{4}$/.test(v)) this.xv({ shift: +v.slice(1) || 0 }); break;
+      case 'SD': if (/^\d{4}$/.test(v)) this.xv({ bkd: +v }); break;
       case 'AG': if (/^\d{4}$/.test(v)) this.upd({ audio: Math.round(+v.slice(1) / 2.55) }); break;
       case 'FB': if (/^\d{8}$/.test(v) && !this.held('B')) this.chg({ freqB: +v }); break;
       // AN0 a r …: a = ANT 1/2, r = RX ANT 0/1
@@ -143,6 +154,32 @@ class FT2000 extends CatSerialRadio {
   setCmp(v) { v = Math.max(0, Math.min(40, Math.round(+v))); this.write(`PL${String(Math.round(v * 255 / 40)).padStart(3, '0')};PR${v > 0 ? 1 : 0};PL;PR;`); }
   setVox(on) { this.write(`VX${on ? 1 : 0};VX;`); }
   setLock(on) { this.write(`LK${on ? 1 : 0};LK;`); }
+  xCmd(k, v) {
+    const p = (n, w) => String(Math.round(n)).padStart(w, '0'), b = v ? 1 : 0;
+    switch (k) {
+      case 'pre': return this.setPreLevel(v);
+      case 'att': return this.setAttLevel(v);
+      case 'sql': return this.write(`SQ0${p3(v)};SQ0;`);
+      case 'nbL': return this.write(`NL0${p3(v)};NL0;`);
+      case 'nrL': return this.write(`RL0${p(v, 2)};RL0;`);
+      case 'roof': return this.write(`RF0${v};RF0;`);
+      case 'shift': return this.write(`IS0${v < 0 ? '-' : '+'}${p(Math.abs(v), 4)};IS0;`);
+      case 'anotch': return this.write(`BC0${b};BC0;`);
+      case 'mnotch': return this.write(`BP0000${b};BP00;`);
+      case 'mnf': return this.write(`BP01${p(v / 10, 3)};BP01;`);
+      case 'cont': return this.write(`CO000${b};CO00;`);
+      case 'contF': return this.write(`CO01${p(v / 100, 2)};CO01;`);
+      case 'mic': return this.write(`MG${p3(v)};MG;`);
+      case 'cmpOn': return this.write(`PR${b};PR;`);
+      case 'cmpL': return this.write(`PL${p3(v)};PL;`);
+      case 'atu': return this.write(`AC00${b};AC;`);
+      case 'pitch': return this.write(`KP${p((v - 300) / 50, 2)};KP;`);
+      case 'qsk': return this.write(`BI${b};BI;`);
+      case 'bkd': return this.write(`SD${p(v, 4)};SD;`);
+    }
+  }
+  tuneTx(on) { this.sw(on ? 'SWT19' : 'RX'); }
+  quiet() { this.write('VX0;ML0000;VX;'); }   // VOX und Monitor aus
   // K3-Schaltercodes der Emulation (ML-Control FtSwitch)
   sw(code) {
     switch (code) {

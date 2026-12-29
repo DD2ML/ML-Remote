@@ -63,6 +63,7 @@ class FlexRadio extends RadioBase {
         const p = vita.parse(m);
         if (!p || p.pcc !== vita.PCC.DISCOVERY) return;
         const info = kv(p.payload.toString('ascii').replace(/\0/g, ''));
+        if (/^2450-1213-6600-03[5-9]\d$/.test(info.serial || '')) return;   // Bridge von ML-Remote Link im selben Netz
         this.set({ model: (info.model || 'FLEX') + ' ' + (info.nickname || '') });
         try { s.close(); } catch {}
         resolve(info.ip || rinfo.address);

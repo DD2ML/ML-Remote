@@ -98,6 +98,10 @@ class FlexEmu extends EventEmitter {
 
   start() {
     this.stop();
+    if (this.o.internal) {   // nur für die Bridge von ML-Remote Link: keine eigenen Ports, keine Meldung im Stationsnetz
+      this.ip = { address: '127.0.0.1', netmask: '255.0.0.0', fixed: true }; this.running = true; this.error = '';
+      this.pushT = setInterval(() => this.push(), 20); if (this.io) this.startGui(); this.changed(); return;
+    }
     this.ip = this.pickIp();
     const srv = net.createServer((s) => this.onConn(s));
     srv.on('error', (e) => {
@@ -125,18 +129,20 @@ class FlexEmu extends EventEmitter {
     try { this.udp && this.udp.close(); } catch {}
     for (const c of this.clients) { try { c.sock.destroy(); } catch {} }
     this.clients.clear(); this.srv = null; this.udp = null;
-    if (this.running) { this.running = false; this.log('Flex-Emulation beendet'); }
+    if (this.running) { this.running = false; if (!this.o.internal) this.log('Flex-Emulation beendet'); }
     this.changed();
   }
 
   // ---------- Discovery ----------
-  discoveryPacket() {
-    const n = this.clients.size, ip = this.ip.address;
-    const payload = `discovery_protocol_version=3.0.0.2 model=${this.model} serial=${this.serial} version=${this.version()} nickname=${this.nick} callsign=${this.call} ip=${ip} port=4992 status=Available` +
+  discoveryText(ip) {
+    const n = this.clients.size;
+    return `discovery_protocol_version=3.0.0.2 model=${this.model} serial=${this.serial} version=${this.version()} nickname=${this.nick} callsign=${this.call} ip=${ip} port=4992 status=Available` +
       ` inuse_ip= inuse_host= max_licensed_version=v4 radio_license_id=00-1C-2D-00-00-00 requires_additional_license=0 fpc_mac= wan_connected=0 licensed_clients=2 available_clients=${Math.max(0, 2 - n)}` +
       ` max_panadapters=4 available_panadapters=4 max_slices=4 available_slices=4 gui_client_ips=${ip} gui_client_hosts=ML-Remote gui_client_programs=SmartSDR-Win gui_client_stations=${this.nick} gui_client_handles=0x${H8(GUI_HANDLE)}` +
       ' min_software_version=3.0.0.0 turf_region=EU';
-    const pb = Buffer.from(payload, 'ascii'); const padded = (pb.length + 3) & ~3;
+  }
+  discoveryPacket() {
+    const payload = this.discoveryText(this.ip.address), pb = Buffer.from(payload, 'ascii'); const padded = (pb.length + 3) & ~3;
     const pkt = Buffer.alloc(28 + padded); const words = pkt.length / 4;
     const hdr = ((3 << 28) | (1 << 27) | (3 << 22) | (1 << 20) | ((this.pkt++ & 15) << 16) | words) >>> 0;
     pkt.writeUInt32BE(hdr, 0); pkt.writeUInt32BE(0x00000800, 4); pkt.writeUInt32BE(OUI, 8); pkt.writeUInt32BE(0x534CFFFF, 12);
@@ -205,7 +211,7 @@ class FlexEmu extends EventEmitter {
       else if (t0 === 'amplifier' || t0 === 'amp') for (const a of this.amps.values()) after.push(a);
     } else if (low.startsWith('unsub ')) c.subs.delete(low.slice(6).trim());
     else if (low.startsWith('client program ')) { c.program = cmd.slice(15).trim(); this.changed(); }
-    else if (low === 'info') r.resp = `model="${this.model}",chassis_serial="${this.serial}",name="${this.nick}",callsign="${this.call}",gps="Not Present",atu_present=0,num_scu=2,num_slice=4,num_tx=1,software_ver=${this.version()},ip=${this.ip.address},region="EU",options="None"`;
+    else if (low === 'info') r.resp = `model="${this.model}",chassis_serial="${this.serial}",name="${this.nick}",callsign="${this.call}",gps="Not Present",atu_present=0,num_scu=2,num_slice=4,num_tx=1,software_ver=${this.version()},ip=${c.sock.radioIp || this.ip.address},region="EU",options="None"`;
     else if (low === 'version') r.resp = `SmartSDR-MB=${this.version()}#PSoC-MBTRX=3.10.8#PSoC-MBPA100=2.0.17#FPGA-MB=3.10.0.0`;
     else if (low === 'ant list') r.resp = 'ANT1,ANT2,RX_A,RX_B,XVTA,XVTB';
     else if (low === 'slice list') r.resp = this.src().split || this.slice1Open ? '0 1' : '0';
@@ -293,11 +299,13 @@ class FlexEmu extends EventEmitter {
   // ===================================================================== Bedien-Clients (ML-Control FlexEmu.Gui)
   startGui() {
     // UDP 4991: Mikrofon-Audio und netcw vom Client
+    if (!this.o.internal) {
     const tu = dgram.createSocket({ type: 'udp4', reuseAddr: true });
     tu.on('error', (e) => this.log('UDP 4991 (Senden vom Client) nicht verfügbar: ' + e.message));
     tu.on('message', (d, from) => this.txUdp(d, from));
     tu.bind(4991, this.ip.fixed ? this.ip.address : '0.0.0.0');
     this.txSock = tu;
+    }
     this.streamT = setInterval(() => this.streamTick(), 5);
     this.txT = setInterval(() => this.txTick(), 250);
     this.rxUp = new Interpolator(2); this.rxBuf = new Float32Array(0); this.micDown = new Decimator(2);
@@ -318,10 +326,11 @@ class FlexEmu extends EventEmitter {
     if (this.handleTx(c, cmd, low, p, r, after)) return true;
     const io = this.io;
     if (low.startsWith('client gui')) {
+      const cur = this.owner(); if (cur && cur !== c && cur.sock.bridge) { r.code = 0x50001000; r.resp = 'radio in use'; this.log(`Bedien-Client ${c.name} abgewiesen: Radio belegt durch ${cur.sock.label(cur.program)}`); return true; }   // Bridge: wer zuerst kommt
       c.isGui = true; c.uuid = p.length > 2 ? p[2] : require('crypto').randomUUID().toUpperCase();
       r.resp = c.uuid;
       this.log(`Bedien-Client: ${c.name} ${c.program} – übernimmt Slices und Panadapter`);
-      io.guiOwner(`${c.program || 'Client'}@${c.name}`);
+      io.guiOwner(c.sock.label ? c.sock.label(c.program) : `${c.program || 'Client'}@${c.name}`);
       this.bcastAll('client', this.clientLine(c));
       for (const l of this.sliceStatus()) this.bcastAll('slice', l);
       for (const l of this.panStatuses()) this.bcastAll('pan', l);
@@ -516,7 +525,7 @@ class FlexEmu extends EventEmitter {
     this.bcastAll('client', `client 0x${H8(c.handle)} disconnected forced=0 wan_validation_failed=0 duplicate_client_id=0`);
     this.slice1Open = false; this.activeSlice = 0;
     for (const l of this.sliceStatus()) this.bcastAll('slice', l);
-    const o = this.owner(); this.io.guiOwner(o ? `${o.program || 'Client'}@${o.name}` : null);
+    const o = this.owner(); this.io.guiOwner(o ? (o.sock.label ? o.sock.label(o.program) : `${o.program || 'Client'}@${o.name}`) : null);
   }
   maxSpan() { const rate = this.io.sdrRate ? this.io.sdrRate() : 0; return rate ? Math.round(rate * 4 / 5) : 1600000; }
   // Panadapter mit eigener Mitte/Spanne: die Mitte bleibt stehen, solange der VFO im Ausschnitt gedreht wird (ML-Control PanGeometry)
@@ -592,8 +601,8 @@ class FlexEmu extends EventEmitter {
   // ---------- Datenströme (VITA-49 per UDP an den Bedien-Client) ----------
   streamTick() {
     const o = this.owner();
-    if (!o || o.udpPort <= 0 || !this.udp) return;
-    const now = Date.now(), ep = { port: o.udpPort, address: o.ip };
+    if (!o || o.udpPort <= 0 || !(this.udp || o.sock.bridge)) return;
+    const now = Date.now(), ep = { port: o.udpPort, address: o.ip, sock: o.sock };
     try {
       const g = this.panGeometry();
       if (g.center !== this.lastPanCenter || g.span !== this.lastPanSpan) {
@@ -637,7 +646,7 @@ class FlexEmu extends EventEmitter {
     // Opus in genauer Länge (wie ML-Control): Füllbytes am Ende verfälschen die Dekodierung
     return pcc === PCC_OPUS ? b.subarray(0, total) : b;
   }
-  udpSend(buf, ep) { try { this.udp.send(buf, ep.port, ep.address); } catch {} }
+  udpSend(buf, ep) { if (ep.sock && ep.sock.bridge) return ep.sock.udp(buf); try { this.udp.send(buf, ep.port, ep.address); } catch {} }
   sendFft(ep, dbm) {
     const n = dbm.length, per = 680, rng = Math.max(1, this.maxDbm - this.minDbm); this.fftFrame = (this.fftFrame + 1) >>> 0;
     for (let start = 0; start < n; start += per) {
@@ -821,7 +830,7 @@ class FlexEmu extends EventEmitter {
     this.micAvgDb = sum > 0 ? 10 * Math.log10(sum / mono24.length) : -150;
     this.micSeen = Date.now();
     // nur während der Client sendet zum Radio ausgeben
-    const sending = (this.xmitClient === c) || (this.cwPttOn && this.cwPttOwner === c);
+    const sending = (this.xmitClient === c) || (this.cwPttOn && this.cwPttOwner === c) || !!(c.sock.bridge && this.io.linkMic && this.io.linkMic());
     if (!sending) return;
     if (this.micTx && this.xmitClient === c) { this.micTx.n++; if (pk > this.micTx.peak) this.micTx.peak = pk; }
     this.io.playMic(this.micDown.process(mono24), this.micLevel / 5);

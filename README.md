@@ -6,13 +6,13 @@ Fernbedienung für Amateurfunkstationen im Browser. Ein Windows-PC an der Statio
 
 **Funktionen:** Panadapter und Wasserfall, Audio und Mikrofon, CW, FT8/FT4, RTTY, RADE V2, Rotoren, Antenna Genius, Power Genius XL, DX-Cluster, Log mit Wavelog, mehrere Benutzer und Radios gleichzeitig
 
-**ML-Remote Link** (Ordner `link`) ist ein kleines Windows-Programm für den PC mit dem Logprogramm: CAT, PTT, WinKeyer und UDP-Logging über ML-Remote.
+**ML-Remote Link** (Ordner `link`) ist ein kleines Windows-Programm für den PC mit dem Logprogramm: CAT, PTT, WinKeyer und UDP-Logging über ML-Remote. Ab 1.2.0 zeigt es ein Radio der Station als FlexRadio im eigenen Netz an, für Maestro und AetherSDR.
 
 ## Installation
 
 Installer unter [Releases](https://github.com/DD2ML/ML-Remote/releases) laden und starten. Sie sind nicht signiert, Windows zeigt deshalb eine Warnung. Anleitung: [LIESMICH.md](LIESMICH.md), für Link [link/LIESMICH.txt](link/LIESMICH.txt).
 
-Senden ist nach der Installation gesperrt, bis der Admin es freigibt. Verantwortlich für die Aussendung ist der Funkamateur, der die Station betreibt.
+Verantwortlich für die Aussendung ist der Funkamateur, der die Station betreibt.
 
 ## Aufbau
 

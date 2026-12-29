@@ -28,6 +28,7 @@ const SWR = [[0, 1], [26, 1.2], [52, 1.5], [89, 2], [126, 3], [173, 4], [236, 5]
 const SM = [[0, -127], [12, -121], [27, -115], [40, -109], [55, -103], [65, -97], [80, -91], [95, -85], [112, -79], [130, -73], [150, -63], [172, -53], [190, -43], [220, -33], [240, -23], [255, -13]];
 const curve = (t, x) => { let i = 1; while (i < t.length - 1 && x > t[i][0]) i++; const [a, b] = t[i - 1], [c, d] = t[i]; return b + (x - a) * (d - b) / (c - a); };
 const scale = (v, from, to) => Math.round(Math.max(0, Math.min(from, v)) * to / from);
+const SD = [30, 50, 100, 150, 200, 250, ...Array.from({ length: 28 }, (_, i) => 300 + i * 100)];   // BK-IN-Verzögerung in ms je Code 00–33
 const pad = (v, n) => String(v).padStart(n, '0');
 
 const SPANS = [1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000];   // SS05, Code 0–9
@@ -78,7 +79,7 @@ class FT710 extends CatSerialRadio {
     this.state.agcModes = ['off', 'fast', 'med', 'slow', 'auto'];
     this.state.caps = { pan: false, cw: false, slices: false, voiceTx: true };
     this.state.slices = [{ idx: 0, freq: 14200000, mode: 'USB', filterLo: 0, filterHi: 0 }];
-    this.canPower = true; this.n = 0; this.vs = false; this.vf = { A: 0, B: 0 };
+    this.canPower = true; this.usePanel('ft710'); this.n = 0; this.vs = false; this.vf = { A: 0, B: 0 };
   }
   async start() { await super.start(); if (this.sc.scopeEnabled !== false) this.startScope(); }
 
@@ -87,6 +88,7 @@ class FT710 extends CatSerialRadio {
     const n = this.n++, sc = this.sdr && n % 4 === 1 ? this.scopeCmds(n) : '';
     if (this.state.tx) return `F${this.letter('A')};TX;RM5;RM6;` + (n % 8 === 0 ? 'PC;' : '');
     if (n % 8 === 4) return 'FA;FB;VS;MD0;SM0;TX;CF000;CF001;PA0;RA0;BC0;BI;MG;PL;PR0;VX;LK;AC;KP;SH0;NA0;';
+    if (n % 8 === 6) return 'FA;FB;VS;MD0;SM0;TX;SQ0;NL0;RL0;BP00;BP01;CO00;CO01;CO02;CO03;IS0;SD;';
     if (n % 8 === 0) return 'FA;FB;VS;MD0;SM0;TX;ST;PC;KS;NB0;NR0;GT0;AG0;RG0;';
     return 'FA;FB;VS;MD0;SM0;TX;' + sc;
   }
@@ -118,18 +120,26 @@ class FT710 extends CatSerialRadio {
         if (/^000[01][01]/.test(v)) { this.upd({ rit: v[3] === '1' }); this.chg({ ritOn: v[3] === '1', xitOn: v[4] === '1' }); }
         else if (/^001[+-]\d{4}/.test(v)) this.chg({ ritOffset: (v[3] === '-' ? -1 : 1) * +v.slice(4, 8) || 0 });
         break;
-      case 'PA': if (/^0\d$/.test(v)) this.chg({ pre: +v[1] > 0, preLvl: Math.min(2, +v[1]) }); break;
-      case 'RA': if (/^0\d$/.test(v)) this.chg({ att: +v[1] > 0, attLvl: Math.min(3, +v[1]) }); break;
-      case 'BC': if (/^0\d$/.test(v)) this.chg({ notch: v[1] === '1' }); break;
-      case 'BI': if (/^\d$/.test(v)) this.chg({ qsk: v === '1' }); break;
+      case 'PA': if (/^0\d$/.test(v)) this.chg({ pre: +v[1] > 0, preLvl: Math.min(2, +v[1]) }), this.xv({ pre: Math.min(2, +v[1]) }); break;
+      case 'RA': if (/^0\d$/.test(v)) this.chg({ att: +v[1] > 0, attLvl: Math.min(3, +v[1]) }), this.xv({ att: Math.min(3, +v[1]) }); break;
+      case 'BC': if (/^0\d$/.test(v)) this.chg({ notch: v[1] === '1' }), this.xv({ anotch: v[1] === '1' }); break;
+      case 'BI': if (/^\d$/.test(v)) this.chg({ qsk: v === '1' }), this.xv({ qsk: v === '1' }); break;
       case 'ST': if (/^\d$/.test(v)) this.chg({ split: v !== '0' }); break;
-      case 'MG': if (/^\d{3}$/.test(v)) this.chg({ mic: scale(+v, 100, 60) }); break;
-      case 'PL': if (/^\d{3}$/.test(v)) { this.cmpLvl = scale(+v, 100, 40); this.chg({ cmp: this.cmpOn ? this.cmpLvl : 0 }); } break;
-      case 'PR': if (/^0[012]$/.test(v)) { this.cmpOn = v[1] === '2'; this.chg({ cmp: this.cmpOn ? (this.cmpLvl || 0) : 0 }); } break;   // 1 = aus, 2 = ein
+      case 'MG': if (/^\d{3}$/.test(v)) this.chg({ mic: scale(+v, 100, 60) }), this.xv({ mic: +v }); break;
+      case 'PL': if (/^\d{3}$/.test(v)) { this.cmpLvl = scale(+v, 100, 40); this.chg({ cmp: this.cmpOn ? this.cmpLvl : 0 }); this.xv({ cmpL: +v }); } break;
+      case 'PR': if (/^0[012]$/.test(v)) { this.cmpOn = v[1] === '2'; this.chg({ cmp: this.cmpOn ? (this.cmpLvl || 0) : 0 }); this.xv({ cmpOn: this.cmpOn }); } break;   // 1 = aus, 2 = ein
       case 'VX': if (/^\d$/.test(v)) this.chg({ vox: v === '1' }); break;
       case 'LK': if (/^\d$/.test(v)) this.chg({ lock: v !== '0' }); break;
-      case 'AC': if (/^00\d$/.test(v)) this.chg({ atu: v[2] !== '0' }); break;
-      case 'KP': if (/^\d{2}$/.test(v)) this.chg({ pitch: 300 + +v * 10 }); break;
+      case 'AC': if (/^00\d$/.test(v)) this.chg({ atu: v[2] !== '0' }), this.xv({ atu: v[2] !== '0' }); break;
+      case 'KP': if (/^\d{2}$/.test(v)) this.chg({ pitch: 300 + +v * 10 }), this.xv({ pitch: 300 + +v * 10 }); break;
+      // Gerätereiter
+      case 'SQ': if (/^0\d{3}$/.test(v)) this.xv({ sql: +v.slice(1) }); break;
+      case 'NL': if (/^0\d{3}$/.test(v)) this.xv({ nbL: +v.slice(1) }); break;
+      case 'RL': if (/^0\d{2}$/.test(v)) this.xv({ nrL: +v.slice(1) }); break;
+      case 'BP': if (/^00\d{3}$/.test(v)) this.xv({ mnotch: +v.slice(2) > 0 }); else if (/^01\d{3}$/.test(v)) this.xv({ mnf: +v.slice(2) * 10 }); break;
+      case 'CO': if (/^0[0-3]\d{4}$/.test(v)) { const n = +v.slice(2); this.xv([{ cont: n > 0 }, { contF: n }, { apf: n > 0 }, { apfF: n * 10 - 250 }][+v[1]]); } break;
+      case 'IS': if (/^00[+-]\d{4}$/.test(v)) this.xv({ shift: +v.slice(2) || 0 }); break;
+      case 'SD': if (/^\d{2}$/.test(v)) this.xv({ bkd: SD[+v] }); break;
       case 'AG': if (/^0\d{3}$/.test(v)) this.upd({ audio: scale(+v.slice(1), 255, 100) }); break;
       case 'RG': if (/^0\d{3}$/.test(v)) this.upd({ rfgain: scale(+v.slice(1), 255, 250) }); break;
       case 'EX': case 'SS': this.scopeReply(c, v); break;
@@ -209,6 +219,33 @@ class FT710 extends CatSerialRadio {
   setMic(v) { this.write(`MG${pad(scale(+v, 60, 100), 3)};MG;`); }
   setCmp(v) { v = Math.max(0, Math.min(40, Math.round(+v))); this.write((v > 0 ? `PL${pad(Math.max(1, scale(v, 40, 100)), 3)};` : '') + `PR0${v > 0 ? 2 : 1};PL;PR0;`); }
   setVox(on) { this.write(`VX${on ? 1 : 0};VX;`); }
+  xCmd(k, v) {
+    const b = v ? 1 : 0, n = (x) => pad(Math.round(x), 4);
+    switch (k) {
+      case 'pre': return this.setPreLevel(v);
+      case 'att': return this.setAttLevel(v);
+      case 'sql': return this.write(`SQ0${pad(v, 3)};SQ0;`);
+      case 'nbL': return this.write(`NL0${pad(v, 3)};NL0;`);
+      case 'nrL': return this.write(`RL0${pad(v, 2)};RL0;`);
+      case 'shift': return this.write(`IS00${v < 0 ? '-' : '+'}${n(Math.abs(v))};IS0;`);
+      case 'anotch': return this.write(`BC0${b};BC0;`);
+      case 'mnotch': return this.write(`BP0000${b};BP00;`);
+      case 'mnf': return this.write(`BP01${pad(Math.round(v / 10), 3)};BP01;`);
+      case 'cont': return this.write(`CO00000${b};CO00;`);
+      case 'contF': return this.write(`CO01${n(v)};CO01;`);
+      case 'apf': return this.write(`CO02000${b};CO02;`);
+      case 'apfF': return this.write(`CO03${n((v + 250) / 10)};CO03;`);
+      case 'mic': return this.write(`MG${pad(v, 3)};MG;`);
+      case 'cmpOn': return this.write(`PR0${v ? 2 : 1};PR0;`);
+      case 'cmpL': return this.write(`PL${pad(Math.max(1, v), 3)};PL;`);
+      case 'atu': return this.write(`AC00${b};AC;`);
+      case 'pitch': return this.write(`KP${pad(Math.round((v - 300) / 10), 2)};KP;`);
+      case 'qsk': return this.write(`BI${b};BI;`);
+      case 'bkd': return this.write(`SD${pad(SD.indexOf(v), 2)};SD;`);
+    }
+  }
+  tuneTx(on) { this.sw(on ? 'SWT19' : 'RX'); }
+  quiet() { this.write('VX0;ML0000;VX;'); }   // VOX und Monitor aus
   setLock(on) { this.write(`LK${on ? 1 : 0};LK;`); }
   sw(code) {
     switch (code) {

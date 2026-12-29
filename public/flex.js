@@ -2,7 +2,7 @@
 // Flex-Einstellungen (Reiter „Flex“): Antennen, Empfang, Senden, CW, Panadapter, Endstufe.
 // Abschnitte lassen sich auf- und zuklappen; der Zustand bleibt im Browser gespeichert.
 
-const FX = { open: JSON.parse(localStorage.getItem('mlr_fx_open') || '{"ant":true,"rx":true}'), busy: false, pend: false };
+const FX = { open: JSON.parse(localStorage.getItem('mlr_fx_open') || '{"ant":true,"rx":true,"rig_rx":true}'), busy: false, pend: false };
 
 function fxCmd(key, val, slice) { return radioCmd({ cmd: 'flex', key, val, slice }); }
 function fxSec(id, title, ...kids) {
@@ -32,6 +32,7 @@ function fxMeter(label, val, unit, max, warn) {
 }
 
 function renderFlex() {
+  renderRigTab();
   const r = S.radio, box = $('#p-flex'); if (!box) return;
   $('#tabFlex').classList.toggle('hidden', !(r.caps && r.caps.flex));
   if (!(r.caps && r.caps.flex) || S.tab !== 'flex') return;

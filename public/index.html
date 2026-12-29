@@ -168,6 +168,7 @@
         <button data-tab="radio" data-i18n="radio">Radio</button>
         <button data-tab="txp" data-i18n="tx">Senden</button>
         <button data-tab="flex" id="tabFlex" class="hidden">Flex</button>
+        <button data-tab="rig" id="tabRig" class="hidden"></button>
         <button data-tab="spots" data-i18n="spots">Spots</button>
         <button data-tab="logp" data-i18n="log">Log</button>
         <button data-tab="chat" data-i18n="chat">Chat</button>
@@ -183,6 +184,7 @@
         <div id="sliceCtl" class="row"><span class="lbl" data-i18n="slices">Slices</span><button class="btn small" id="addSlice" data-i18n="addSlice">Slice +</button><button class="btn small" id="txSliceBtn" data-i18n="txHere">TX hier</button></div>
       </section>
       <section class="panel card hidden" id="p-flex"></section>
+      <section class="panel card hidden" id="p-rig"></section>
       <section class="panel card" id="p-txp">
         <div class="pttwrap">
           <button id="pttBtn" class="ptt" data-i18n="ptt">PTT</button>
@@ -237,7 +239,7 @@
           <label><span data-i18n="rstR">RST empf.</span><input id="qRstR"></label>
           <label class="ct hidden"><span data-i18n="stx">Gesendet</span><input id="qStx"></label>
           <label class="ct hidden"><span data-i18n="srx">Empfangen</span><input id="qSrx"></label>
-          <label><span data-i18n="mode">Modus</span><select id="qMode"><option>SSB</option><option>CW</option><option>AM</option><option>FM</option><option>RTTY</option><option>FT8</option><option>FT4</option><option>PSK31</option><option>FREEDV</option></select></label>
+          <label><span data-i18n="mode">Modus</span><select id="qMode"><option>SSB</option><option>CW</option><option>AM</option><option>FM</option><option>RTTY</option><option>FT8</option><option>FT4</option><option>FT2</option><option>PSK31</option><option>FREEDV</option></select></label>
           <label><span data-i18n="name">Name</span><input id="qName"></label>
           <label><span data-i18n="qth">QTH</span><input id="qQth"></label>
           <label><span data-i18n="grid">Locator</span><input id="qGrid" autocapitalize="characters"></label>
@@ -510,7 +512,9 @@
 <script src="/resample.js"></script>
 <script src="/level.js"></script>
 <script src="/flex.js"></script>
+<script src="/rigtab.js"></script>
 <script src="/ftx.js"></script>
+<script src="/ftwf.js"></script>
 <script src="/rade.js"></script>
 <script src="/rtty.js"></script>
 <script src="/layout.js"></script>

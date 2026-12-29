@@ -190,7 +190,7 @@ class Rtty {
     if (this.job) rig.unkey(reason || 'RTTY aus');
     this.on_ = false; clearInterval(this.iv); this.detach(); this.closeFsk();
     try { if (r.ftxStop) r.ftxStop(); } catch {} try { if (r.endRtty) r.endRtty(); } catch {}
-    rig.log('RTTY beendet' + (reason ? ` (${reason})` : '')); this.push(); rig.pushRadios();
+    rig.log('RTTY beendet' + (reason ? ` (${reason})` : '')); this.push(); rig.pushRadios(); if (rig.prefs) rig.prefs.resumed();
   }
   // Flex nach einem Verbindungsabbruch: DAX-Strom neu anlegen
   reconnected() {

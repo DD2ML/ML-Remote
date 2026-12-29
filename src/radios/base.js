@@ -1,5 +1,6 @@
 'use strict';
 const EventEmitter = require('events');
+const { PANELS } = require('./panel');
 
 // Gemeinsame Basis aller Radio-Treiber.
 // Ereignisse: 'state' (Teilzustand), 'pan' (Uint8Array 0..255), 'audio' (Float32Array, 12 kHz mono), 'log' (Text)
@@ -27,6 +28,10 @@ class RadioBase extends EventEmitter {
     if (this.state.activeSlice === idx && this.state.slices.length) this.state.activeSlice = this.state.slices[0].idx;
     this.emit('state', { slices: this.state.slices, activeSlice: this.state.activeSlice });
   }
+  // Werte des Gerätereiters (siehe panel.js)
+  xv(patch) { const x = this.state.x || {}; if (Object.keys(patch).some(k => x[k] !== patch[k])) this.set({ x: { ...x, ...patch } }); }
+  usePanel(type) { this.state.panel = PANELS[type]; this.state.x = {}; }
+  xCmd(_key, _val) {}
   active() { return this.state.slices.find(s => s.idx === this.state.activeSlice) || this.state.slices[0]; }
   log(msg) { this.emit('log', msg); }
 

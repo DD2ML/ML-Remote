@@ -1,6 +1,7 @@
-﻿ML-Remote Link 1.1.0
+﻿ML-Remote Link 1.2.0
 
-Verbindet Logprogramme auf diesem PC mit ML-Remote. Nötig ist ML-Remote 1.9.30 oder neuer auf dem Gateway.
+Verbindet Logprogramme auf diesem PC mit ML-Remote. Nötig ist ML-Remote 1.9.30 oder neuer auf dem Gateway,
+für "Radio im Netz bereitstellen" 1.9.52.
 
 1. Adresse, Benutzer und Passwort eintragen (dieselben wie im Browser) und auf "Verbinden" klicken.
 2. ML-Remote im Browser öffnen und ein Radio wählen. Link folgt diesem Radio.
@@ -16,5 +17,30 @@ Verbindet Logprogramme auf diesem PC mit ML-Remote. Nötig ist ML-Remote 1.9.30 
    PTT im Browser und am Fußschalter des Browsers sendet weiterhin das Mikrofon.
 5. UDP-Logging: jedes neue QSO aus ML-Remote geht an Empfänger und Port, Format N1MM oder WSJT-X.
 
-Das Fenster schließen heißt: Link läuft neben der Uhr weiter. Ganz beenden mit "Beenden".
+6. Radio im Netz bereitstellen (Bridge): Maestro oder AetherSDR bedient ein Radio aus ML-Remote.
+   - Haken setzen und das Radio wählen. ML-Remote muss dafür nicht im Browser offen sein.
+   - Das Radio erscheint im Netz dieses PCs als FlexRadio. Im Maestro oder in AetherSDR auswählen und verbinden.
+     Maestro und PC müssen im selben Netz sein.
+     Erscheint es dort nicht: In Windows muss das Netzwerkprofil dieses PCs auf "Privat" stehen.
+   - Belegt wird das Radio erst mit der Verbindung. Wer zuerst kommt, bekommt es. Reißt die Leitung ab, bleibt es
+     30 Sekunden reserviert. Ein Admin kann es im Browser jederzeit übernehmen.
+   - Datenmenge, die die Station sendet:
+       Sparsam  etwa 150 kbit/s  Ton komprimiert, Spektrum und Wasserfall seltener
+       Nur Ton  etwa 80 kbit/s   ohne Spektrum
+       Voll     1 bis 3 Mbit/s   wie vom Programm angefordert, auch DAX
+     Eine Änderung trennt die laufende Verbindung kurz.
+   - Senden darf, wer in ML-Remote das Senderecht hat. Bandgrenzen, Antennenvorgabe, Interlock, Zeitlimit und
+     Leistungsgrenze gelten wie im Browser. Bricht die Leitung ab, endet das Senden sofort, spätestens nach 2 Sekunden.
+   - Die Ports für Logprogramme folgen dann diesem Radio. In SSB kommt der Ton bei PTT vom Mikrofon am Maestro.
+   - Gleichzeitig geht ein Radio je PC. Nach dem Wechsel des Radios das Programm neu verbinden.
+   - Hört dieser PC das Radio schon direkt im Netz, bleibt die Bridge aus.
+   - Den ersten Sendetest bitte an der Dummyload machen.
+
+Link startet ohne Fenster als Symbol neben der Uhr. Ein Klick mit der linken Maustaste zeigt die Radios:
+  Radio anklicken   stellt es im Netz bereit (Punkt 6), eine laufende Verbindung wird dabei getrennt
+  Öffnen            öffnet das Fenster mit den Einstellungen
+  Schließen         beendet Link ganz
+Das Fenster über das X schließen heißt: Link läuft neben der Uhr weiter.
 Bei Fragen: "Protokoll" öffnen und speichern.
+
+Opus-Dekoder: Concentus (BSD-Lizenz), siehe Opus-Lizenz.txt.

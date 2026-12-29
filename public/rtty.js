@@ -80,7 +80,7 @@ const RT = {
     if (!on) return false;
     const st = this.st || {}, ctl = isCtl();
     $('#rtTop').replaceChildren(h('b', { class: 'ftxtitle' }, 'RTTY'),
-      ...['FT8', 'FT4', 'RTTY'].map(md => h('button', { class: 'btn' + (md === 'RTTY' ? ' on' : ''), disabled: !ctl, onclick: () => ftxMode(md) }, md)),
+      ...['FT8', 'FT4', 'FT2', 'RTTY'].map(md => h('button', { class: 'btn' + (md === 'RTTY' ? ' on' : ''), disabled: !ctl, onclick: () => ftxMode(md) }, md)),
       h('button', { class: 'btn ' + (st.on ? 'danger' : 'primary'), disabled: !ctl, onclick: () => this.cmd(st.on ? 'stop' : 'start') }, st.on ? L('Stopp', 'Stop') : L('Start', 'Start')),
       h('span', { class: 'small muted' }, `${st.name || ''} · ${st.fsk ? 'FSK' : 'AFSK'} · Mark ${st.mark || ''} Hz`), st.fsk && st.err ? h('span', { class: 'small', style: 'color:var(--bad)' }, '⚠ ' + st.err) : '',
       h('span', { class: 'grow' }), h('span', { class: 'small', style: 'color:var(--bad);font-weight:700' }, st.sending ? L('SENDET', 'TX') : st.on && !this.active() ? L(`Radio steht nicht auf ${st.name}`, `Radio is not in ${st.name}`) : ''));

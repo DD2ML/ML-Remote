@@ -1,5 +1,5 @@
 'use strict';
-// FT8/FT4-Bereich: Dekodierliste (groß), Klick = QSO, CQ, Sendefreigabe, Zeitschlitze.
+// FT8/FT4/FT2-Bereich: Dekodierliste (groß), Klick = QSO, CQ, Sendefreigabe, Zeitschlitze.
 
 const FT = { st: null, slots: [] };
 
@@ -10,7 +10,7 @@ function ftxLevel(el) {
 }
 function ftxLvlEnd() { FT.drag = false; setTimeout(renderFtx, 150); }
 function ftCmd(action, o) { wsSend({ t: 'ftx', action, ...(o || {}) }); }
-function onFtxStatus(m) { FT.st = m; if (m.on) FT.sel = null; renderFtx(); Audio_.setMicGain(); }
+function onFtxStatus(m) { FT.st = m; if (m.on) FT.sel = null; renderFtx(); FW.show(); Audio_.setMicGain(); }
 function onFtxDecodes(m) {
   FT.slots.unshift({ slot: m.slot, time: m.time, mode: m.mode, list: m.decodes });
   if (FT.slots.length > 40) FT.slots.length = 40;
@@ -18,7 +18,7 @@ function onFtxDecodes(m) {
 }
 function ftxSlotInfo() {
   const st = FT.st || { mode: 'FT8' };
-  const len = st.mode === 'FT4' ? 7.5 : 15, now = gwNow() / 1000, idx = Math.floor(now / len);
+  const len = { FT4: 7.5, FT2: 3.75 }[st.mode] || 15, now = gwNow() / 1000, idx = Math.floor(now / len);
   return { idx, within: now - idx * len, len };
 }
 const ftxVisible = () => typeof Layout === 'undefined' || !Layout.hidden('ftx');
@@ -37,8 +37,8 @@ function renderFtx() {
   head.innerHTML = ''; foot.innerHTML = '';
   head.append(
     h('div', { class: 'row ftxtop' },
-      h('b', { class: 'ftxtitle' }, 'FT8 / FT4'),
-      ...['FT8', 'FT4', 'RTTY'].map(md => h('button', { class: 'btn' + (mode === md ? ' on' : ''), disabled: !ctl, onclick: () => ftxMode(md) }, md)),
+      h('b', { class: 'ftxtitle' }, 'FT8 / FT4 / FT2'),
+      ...['FT8', 'FT4', 'FT2', 'RTTY'].map(md => h('button', { class: 'btn' + (mode === md ? ' on' : ''), disabled: !ctl, onclick: () => ftxMode(md) }, md)),
       h('button', { class: 'btn ' + (st.on ? 'danger' : 'primary'), disabled: !ctl, onclick: () => ftCmd(st.on ? 'stop' : 'start', { mode }) }, st.on ? L('Stopp', 'Stop') : L('Start', 'Start')),
       h('span', { class: 'grow' }),
       st.on && st.audio ? h('span', { class: 'small clk ' + (st.audio.ok ? 'ok' : 'bad') }, st.audio.ok ? `RX ${st.audio.dbfs} dBFS` : '⚠ ' + st.audio.text) : '',
